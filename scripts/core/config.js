@@ -48,4 +48,3 @@ if (typeof window !== 'undefined') {
   window.SPECIAL_GAMES_KEY = APP_CONFIG.SPECIAL_GAMES_KEY;
   window.SPECIAL_FRIENDS_KEY = APP_CONFIG.SPECIAL_FRIENDS_KEY;
 }
-

@@ -91,7 +91,7 @@ export class StatsAggregator {
         projectionToStatsRows(projection)
           .filter(row => Number(row.globalFullListenCount || 0) > 0)
           .forEach(row => {
-            const threshold = parseInt(localStorage.getItem('cloud:listenThreshold'), 10) || 5;
+            const threshold = parseInt(localStorage.getItem('cloud:listenThreshold'), 10) || 2;
             const total = Number(rows.get(row.uid)?.globalFullListenCount || 0);
             if (total >= threshold && !window._isRestoring) {
               window.dispatchEvent(new CustomEvent('analytics:cloudThresholdReached', {

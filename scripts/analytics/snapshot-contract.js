@@ -15,4 +15,3 @@ export const collectSharedSnapshotLocalStorage = (storage = localStorage) => app
 export const getSharedSnapshotLocalEntries = raw => Object.fromEntries(Object.entries(raw || {}).filter(([k]) => isSharedStorageKey(k)));
 export const getDeviceSnapshotLocalEntries = raw => Object.fromEntries(Object.entries(raw || {}).filter(([k]) => isDeviceStorageKey(k)));
 export default { SHARED_STORAGE_KEYS, DEVICE_STORAGE_KEYS, TRANSIENT_STORAGE_KEYS, ALL_SNAPSHOT_STORAGE_KEYS, SHARED_STORAGE_KEY_SET, DEVICE_STORAGE_KEY_SET, TRANSIENT_STORAGE_KEY_SET, ALL_SNAPSHOT_STORAGE_KEY_SET, PLAYBACK_SENSITIVE_DEVICE_KEYS, shouldStoreInSnapshot, isSharedStorageKey, isDeviceStorageKey, isTransientStorageKey, collectSharedSnapshotLocalStorage, getSharedSnapshotLocalEntries, getDeviceSnapshotLocalEntries };
-

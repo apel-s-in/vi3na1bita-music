@@ -93,4 +93,3 @@ context.window.NetPolicy.isNetworkAllowed = () => false;
 await assert.rejects(run(`fetchAudioBlob('DEMO-01')`), /network_not_allowed/); count++;
 assert.equal(calls.length, 0); count++;
 console.log(`Audio sources: ${count} behavioral assertions passed`);
-
