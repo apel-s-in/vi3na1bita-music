@@ -151,7 +151,7 @@ F всегда относится к playing-context, а не к просто о
 [/scripts/intel/shared/] bus.js, contracts.js, guards.js
 [/scripts/intel/track/] track-profiles.js, track-similarity.js
 [/scripts/intel/ui/] track-profile-modal.js
-[/scripts/offline/] cache-db.js, download-queue.js, net-policy.js, offline-manager.js, p2p-catalog.js, p2p-config.js, p2p-recovery.js, p2p-transfer.js, track-resolver.js, update-checker.js, yandex-disk-source.js
+[/scripts/offline/] cache-db.js, download-queue.js, net-policy.js, offline-manager.js, p2p-catalog.js, p2p-config.js, p2p-recovery.js, p2p-transfer.js, track-resolver.js, transfer-activity.js, update-checker.js, yandex-disk-source.js
 [/scripts/ui/] app-modals.js, cache-progress-overlay.js, icon-utils.js, logo-pulse.js, lyrics-modal.js, modals.js, news-inline.js, notify.js, offline-indicators.js, offline-modal.js, progress-formatters.js, sleep-timer.js, statistics-modal.js, sysinfo.js, track-statistics-modal.js
 [/scripts/utils/] sw-manager.js
 [/scripts/vendor/] howler.min.js, webtorrent-3.0.21.min.js, webtorrent-LICENSE.txt, webtorrent-NOTES.md
