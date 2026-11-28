@@ -1757,7 +1757,6 @@ class AlbumsManager {
 W.AlbumsManager = new AlbumsManager();
 export default W.AlbumsManager;
 
-
 //=================================================
 // FILE: /scripts/app/albums/specials.js
 import { loadAndRenderNewsInline } from '../../ui/news-inline.js'; import { injectOfflineIndicators } from '../../ui/offline-indicators.js'; import { renderFavoriteStar } from '../../ui/icon-utils.js'; import { loadProfileView } from '../profile/view.js';

@@ -10031,7 +10031,6 @@ class AlbumsManager {
 W.AlbumsManager = new AlbumsManager();
 export default W.AlbumsManager;
 
-
 //=================================================
 // FILE: /scripts/app/albums/album-carousel.js
 const STORAGE_KEY = 'albumCarouselCenter:v1';
@@ -11692,7 +11691,6 @@ class GalleryManager {
 W.GalleryManager = new GalleryManager();
 export default W.GalleryManager;
 
-
 //=================================================
 // FILE: /scripts/app/games/bridge-host.js
 import { requestSocialAction } from '../../core/social-session.js';
@@ -12374,7 +12372,7 @@ let _init = false, _protected = false, _win = { prev: null, cur: null, next: nul
 const uidOf = t => String(t?.uid || '').trim() || null;
 function getWin(pl, idx) { const len = pl.length, cur = (len > 0 && idx >= 0) ? uidOf(pl[idx]) : null; if (!cur) return { prev: null, cur: null, next: null }; if (len === 1) return { prev: cur, cur, next: cur }; const wrap = i => (i % len + len) % len; return { prev: uidOf(pl[wrap(idx - 1)]) || cur, cur, next: uidOf(pl[wrap(idx + 1)]) || cur }; }
 async function rebuild(dir = 1) { const mgr = getOfflineManager(), pc = window.playerCore; if (!['R1', 'R2'].includes(mgr.getMode())) { Object.values(_win).filter(Boolean).forEach(u => _pendingGC.add(u)); _win = { prev: null, cur: null, next: null }; if (pc && !pc.isPlaying?.()) flushGC().catch(() => {}); return; } const pl = pc?.getPlaylistSnapshot?.() || [], idx = pc?.getIndex?.() ?? -1; if (idx < 0 || !pl.length) return; const nW = getWin(pl, idx); if (!nW.cur) return; const keep = new Set(Object.values(nW).filter(Boolean)); Object.values(_win).filter(u => u && !keep.has(u)).forEach(u => _pendingGC.add(u)); _win = nW; if (!(window.NetPolicy?.isNetworkAllowed?.() ?? navigator.onLine) || !(await mgr.hasSpace())) return; let cS = false; try { if (nW.cur) cS = (await window.TrackResolver?.resolve?.(nW.cur, mgr.getEffectiveQuality?.()))?.source === 'stream'; } catch {} [...new Set(dir >= 0 ? [nW.cur, nW.next, nW.prev] : [nW.cur, nW.prev, nW.next])].filter(Boolean).forEach((u, i) => { if (i > 0 && cS) return; mgr.enqueueAudioDownload(u, { priority: [100, 90, 80][i] || 50, kind: 'playbackCache' }); }); }
-async function flushGC() { if (_protected || !_pendingGC.size) return; const keep = new Set(Object.values(_win).filter(Boolean)), toDel = [..._pendingGC].filter(u => u && !keep.has(u)); _pendingGC.clear(); for (const u of toDel) try { const m = await getTrackMeta(u); if (m && ['pinned', 'cloud', 'dynamic'].includes(m.type)) continue; await deleteTrackCache(u); } catch {} }
+async function flushGC() { if (_protected || !_pendingGC.size) return; const keep = new Set(Object.values(_win).filter(Boolean)), toDel = [..._pendingGC].filter(u => u && !keep.has(u)); _pendingGC.clear(); for (const u of toDel) try { const m = await getTrackMeta(u); if (m && (m.p2pLibrary || ['pinned', 'cloud', 'dynamic'].includes(m.type))) continue; await deleteTrackCache(u); } catch {} }
 export function initPlaybackCache() { if (_init) return; _init = true; const r = e => rebuild(Number(e?.detail?.dir) || 1).catch(() => {}), tN = () => { const b = !navigator.onLine || (window.NetPolicy && !window.NetPolicy.isNetworkAllowed()); b ? protectWindow() : unprotectWindow(); if (!b) r(); }; window.addEventListener('player:trackChanged', r); ['online', 'offline', 'netPolicy:changed'].forEach(e => window.addEventListener(e, tN)); window.playerCore?.on?.({ onPlay: () => flushGC().catch(() => {}) }); tN(); }
 export const protectWindow = () => { _protected = true; }; export const unprotectWindow = () => { _protected = false; flushGC().catch(() => {}); }; export const getWindowState = () => ({ ..._win, protected: _protected, pendingGC: [..._pendingGC] });
 window.PlaybackCache = window.PlaybackCache || {}; window.PlaybackCache.getWindowState = getWindowState; window.PlaybackCache.protectWindow = protectWindow; window.PlaybackCache.unprotectWindow = unprotectWindow;
@@ -14586,7 +14584,6 @@ export const bindDataSourcesSettingsSection = root => {
   render();
 };
 
-
 //=================================================
 // FILE: /scripts/app/profile/settings-download-section.js
 import { renderAudioSourcesSettingsSection } from './settings-sources-section.js';
@@ -14597,7 +14594,6 @@ const setDlFmt = v => { localStorage.setItem('dl_format_v1', JSON.stringify(v));
 export const renderDownloadSettingsSection = () => `<div class="settings-content active" id="set-general"><button type="button" class="set-acc-btn">СКАЧИВАНИЕ ТРЕКОВ</button><div class="set-acc-body"><div class="set-sub" style="margin-bottom:4px;padding:0 4px">Соберите формат имени файла по умолчанию.</div><div class="dl-fmt-container"><div class="dl-preview-box"><div class="dl-preview-lbl">Пример файла:</div><div class="dl-preview-val" id="dl-fmt-preview"></div></div><div id="dl-fmt-list"></div><input type="text" id="dl-fmt-custom" class="dl-inp-custom" placeholder="Свой текст или Vi3na1bita" autocomplete="off"></div></div>${renderAudioSourcesSettingsSection()}${renderDataSourcesSettingsSection()}</div>`;
 export const bindDownloadSettingsSection = r => { let f=getDlFmt(); const l=r?.querySelector('#dl-fmt-list'), c=r?.querySelector('#dl-fmt-custom'), p=r?.querySelector('#dl-fmt-preview'); if(!l||!c||!p)return; const L={band:'Название группы',album:'Название альбома',num:'Номер трека',title:'Название песни',custom:'Свой текст'}, S={custom:()=>f.cst||'Vi3na1bita',band:()=>'Витрина разбита',album:()=>'Название Альбома',num:()=>'01',title:()=>'Название Песни'}, u=()=>{p.textContent=(f.ord.filter(k=>f.en[k]).map(k=>S[k]?.()).filter(Boolean).join(' - ')||'track')+'.mp3'; setDlFmt(f);}, rnd=()=>{l.innerHTML=f.ord.map((k,i)=>`<div class="dl-fmt-row" data-key="${k}"><button type="button" class="dl-arr up" data-dir="-1" ${i===0?'disabled':''}>▲</button><div class="dl-fmt-lbl">${L[k]||k}</div><label class="set-switch"><input type="checkbox" class="dl-chk" data-key="${k}" ${f.en[k]?'checked':''}><span class="set-slider"></span></label><button type="button" class="dl-arr down" data-dir="1" ${i===f.ord.length-1?'disabled':''}>▼</button></div>`).join(''); u();}; l.addEventListener('click',e=>{const a=e.target.closest('.dl-arr'); if(!a||a.disabled)return; const k=a.closest('.dl-fmt-row')?.dataset.key, d=parseInt(a.dataset.dir,10), i=f.ord.indexOf(k); if(i<0||!f.ord[i+d])return; [f.ord[i],f.ord[i+d]]=[f.ord[i+d],f.ord[i]]; rnd();}); l.addEventListener('change',e=>{if(e.target.classList.contains('dl-chk')){f.en[e.target.dataset.key]=e.target.checked; u();}}); c.value=f.cst; c.addEventListener('input',e=>{f.cst=e.target.value.trim(); u();}); rnd(); };
 export default { renderDownloadSettingsSection, bindDownloadSettingsSection };
-
 
 //=================================================
 // FILE: /scripts/app/profile/settings-interface-section.js
@@ -14707,7 +14703,6 @@ export const renderProfileSettings = root => {
 };
 
 export default { renderProfileSettings };
-
 
 //=================================================
 // FILE: /scripts/app/profile/stats-view.js
@@ -16637,7 +16632,6 @@ export const ensurePopulated=async()=>window.Utils.func.memoAsyncOnce('app:track
 export const resetSourceCache=()=>{_pHlth.clear();_tr.clear();_alb.clear();_cfg.clear();_albTr.clear();try{Object.keys(sessionStorage).filter(k=>k.startsWith('tr:cfg:')).forEach(k=>sessionStorage.removeItem(k));}catch{}};
 window.TrackRegistry={getStaticCandidates,getAudioCandidates,fetchAudioBlob,registerTrack,getTrackByUid,getAllUids,getAlbumTitle,ensurePopulated,getAlbumConfig,getTracksForAlbum,getSmartUrlInfo,resetSourceCache,hasTrackProfile,getTrackProfilePreview,getTrackProfile};
 export default window.TrackRegistry;
-
 
 //=================================================
 // FILE: /scripts/ci/contracts/backup-analytics.mjs
