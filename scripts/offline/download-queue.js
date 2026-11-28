@@ -2,6 +2,7 @@ import { catalog, verifyBlob } from './p2p-catalog.js';
 import { bounded } from './yandex-disk-source.js';
 import * as DB from './cache-db.js';
 import { p2pRecovery } from './p2p-recovery.js';
+import { recordTransferActivity } from './transfer-activity.js';
 const emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
 const networkAllowed = () => window.NetPolicy?.isNetworkAllowed?.() ?? navigator.onLine;
 export class DownloadQueue {
@@ -54,6 +55,7 @@ export class DownloadQueue {
         if (track) await verifyBlob(result.blob, track, signal);
       }
       await DB.commitDownloadedAudio(uid, result.blob, { signal, requiredKind: item.kind });
+      recordTransferActivity({ uid, title: window.TrackRegistry?.getTrackByUid?.(uid)?.title, source: result.provider === 'p2p-recovery' ? 'yandex' : result.provider?.startsWith('webtorrent-') ? (result.provider === 'webtorrent-yandex' ? 'yandex' : 'p2p') : result.provider || 'unknown', action: 'cache', status: 'success', bytes: result.blob.size, message: `${item.kind || 'offline'} · кэш подтверждён` });
       if ((await DB.getTrackMeta(uid))?.type === 'dynamic') await this.m.touchMRU(uid);
       if (window.playerCore?.getCurrentTrackUid?.() !== uid) await DB.deleteAudioVariant(uid, 'hi');
       else (window._orphanedBlobs ??= new Set()).add(uid);
@@ -69,6 +71,7 @@ export class DownloadQueue {
         const old = this.cooldowns.get(uid);
         const attempts = (old?.attempts || 0) + 1;
         this.cooldowns.set(uid, { attempts, until: Date.now() + Math.min(300000, 15000 * 2 ** Math.min(attempts, 5)) });
+        recordTransferActivity({ uid, title: window.TrackRegistry?.getTrackByUid?.(uid)?.title, action: 'cache', source: 'unknown', status: 'failed', message: error.message });
         emit('offline:downloadFailed', { uid, error: error.message });
       }
     } finally {

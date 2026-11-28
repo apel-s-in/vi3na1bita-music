@@ -3,6 +3,7 @@ import { P2P_CONFIG, DEFAULT_SETTINGS, eligible, limits, networkReason } from '.
 import { catalog, verifyBlob } from './p2p-catalog.js';
 import { abortError, assertLive, bounded, diskPath, fetchDiskBlob } from './yandex-disk-source.js';
 import { transfer, webTorrentClass } from './p2p-transfer.js';
+import { recordTransferActivity } from './transfer-activity.js';
 const emit = () => window.dispatchEvent(new CustomEvent('p2p:changed'));
 class P2PRecovery {
   constructor() {
@@ -82,7 +83,10 @@ class P2PRecovery {
       const cap = limits(this.turbo);
       const client = new WebTorrent({ dht: false, lsd: false, utPex: false, maxConns: cap.connections, torrentPort: 0,
         tracker: (this.settings.receive || this.settings.share) ? { announce: P2P_CONFIG.trackers } : false, uploadLimit: cap.upload, downloadLimit: cap.download });
-      client.on('error', error => this.note(error.message));
+      client.on('error', error => {
+        this.note(error.message);
+        recordTransferActivity({ action: 'signaling', source: 'p2p', status: 'failed', message: error.message });
+      });
       this.client = client;
       return client;
     })();
@@ -105,20 +109,23 @@ class P2PRecovery {
       if (!track) throw new Error('Трек отсутствует в P2P-каталоге');
       const local = window.TrackRegistry?.getTrackByUid?.(uid);
       if (local && diskPath(local) !== track.path) throw new Error('Путь трека изменился: обновите каталог');
-      let blob;
+      let result = null;
       if (this.settings.receive || (this.settings.yandex && this.settings.webSeed)) {
-        try { blob = await transfer(this, track, controller.signal); }
-        catch (error) { assertLive(controller.signal); this.note(`WebTorrent: ${error.message}`); }
+        try {
+          const blob = await transfer(this, track, controller.signal);
+          if (blob) result = { blob, provider: blob.provider || 'webtorrent-webrtc' };
+        } catch (error) { assertLive(controller.signal); this.stats.fallbacks++; this.note(`WebTorrent: ${error.message}`); }
       }
-      if (blob) await verifyBlob(blob, track, controller.signal);
-      if (!blob && this.settings.yandex && this.allowed()) {
-        blob = await bounded(controller.signal, this.turbo ? 90000 : 60000, s => fetchDiskBlob(track.path, { signal: s, maxBytes: track.size }));
+      if (!result && this.settings.yandex && this.allowed()) {
+        const blob = await bounded(controller.signal, this.turbo ? 90000 : 60000, s => fetchDiskBlob(track.path, { signal: s, maxBytes: track.size }));
         await verifyBlob(blob, track, controller.signal);
         this.stats.downloaded += blob.size;
+        result = { blob, provider: 'yandex' };
+        recordTransferActivity({ uid, title: window.TrackRegistry?.getTrackByUid?.(uid)?.title, source: 'yandex', action: 'download', status: 'success', bytes: blob.size, message: 'Прямая HTTP-загрузка с Яндекс Диска' });
       }
       assertLive(controller.signal);
       if (epoch !== this.epoch || !this.allowed()) throw abortError();
-      if (blob) { this.stats.restored++; return { blob, provider: 'p2p-recovery', quality: 'lo' }; }
+      if (result) { this.stats.restored++; return { ...result, quality: 'lo' }; }
       return null;
     } catch (error) {
       if (signal?.aborted || controller.signal.aborted) throw abortError();

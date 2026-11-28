@@ -1,4 +1,5 @@
 import { p2pRecovery } from '../offline/p2p-recovery.js';
+import { getTransferActivity, clearTransferActivity, activityLabel } from '../offline/transfer-activity.js';
 import { getOfflineManager } from '../offline/offline-manager.js';
 import * as Net from '../offline/net-policy.js';
 import { estimateUsage, getAllTrackMetas } from '../offline/cache-db.js';
@@ -62,6 +63,9 @@ const refresh = async () => {
     <div class="om-traffic__row"><span>Восстановлено / HTTP-резерв</span><span>${p2p.restored} / ${p2p.fallbacks}</span></div>
     <div class="om-traffic__row"><span>Загрузки / раздачи / соединения</span><span>${p2p.active} / ${p2p.seeds} / ${p2p.peers}</span></div>
     <div class="om-mode-card__desc">${esc(p2p.reason)}</div></div>
+    <div class="om-traffic om-mt10"><div class="om-traffic__title">Последние события (${getTransferActivity().length})</div>
+    <button class="om-btn om-btn--ghost om-fullw" data-action="p2p-clear-log">Очистить журнал</button>
+    <div class="om-track-list om-mt8">${getTransferActivity().slice(0, 8).map(row => `<div class="om-list-item"><div class="om-list-title">${esc(row.title || row.uid || 'Трек')}<div class="om-list-meta">${new Date(row.at).toLocaleTimeString()} · ${esc(row.action === 'playback' ? 'Прослушивание' : row.action === 'cache' ? 'Кэширование' : 'Загрузка')} · ${esc(activityLabel(row.source))} · ${esc(row.status === 'failed' ? 'ошибка' : row.status === 'selected' ? 'выбран' : 'успешно')}${row.bytes ? ` · ${fMB(row.bytes)}` : ''}${row.message ? ` · ${esc(row.message)}` : ''}</div></div></div>`).join('') || '<div class="om-list-empty">Событий пока нет</div>'}</div></div>
     <button class="om-btn om-btn--outline om-fullw om-mt10" data-action="p2p-turbo">${p2p.turbo ? 'Остановить турборежим' : 'Турборежим восстановления'}</button>
     <div class="om-mode-card__desc om-mt8">Турборежим увеличивает число загрузок с Диска и от участников: ${p2p.limits.downloads} одновременно сейчас. Расход трафика и ресурсов возрастает.</div>
     <button class="om-btn om-btn--outline om-fullw om-mt10" data-action="p2p-library">Скачать всю аудиотеку в Lo</button>
@@ -76,7 +80,8 @@ async function handleAction(e) {
   if (act.startsWith('p2p-')) {
     try {
       const key = act.slice(4);
-      if (key === 'turbo') await p2pRecovery.setTurbo(!p2pRecovery.turbo);
+      if (key === 'clear-log') clearTransferActivity();
+      else if (key === 'turbo') await p2pRecovery.setTurbo(!p2pRecovery.turbo);
       else if (key === 'library') { confirmBox({title:'Скачать всю аудиотеку?',textHtml:'Будут загружены все треки Lo. Это расходует трафик и место на устройстве.',confirmText:'Скачать',onConfirm:()=>p2pRecovery.downloadLibrary().catch(error=>window.NotificationSystem?.error?.(error.message))}); }
       else await p2pRecovery.configure({[key]:!p2pRecovery.settings[key]});
     } catch(error) { window.NotificationSystem?.error?.(error.message); }
@@ -136,7 +141,7 @@ export function closeOfflineModal() { clearInterval(_overlay?._refreshTimer); tr
 export function initOfflineModal() {
   if (!window.Utils?.func?.initOnce?.('ui:offline-modal:init', () => {})) return;
   document.getElementById('offline-btn')?.addEventListener('click', e => e.target?.classList?.contains('offline-btn-alert') ? window.NotificationSystem?.show?.('Есть треки для обновления', 'info', 6000) : openOfflineModal());
-  ['offline:uiChanged', 'netPolicy:changed', 'offline:stateChanged', 'p2p:changed'].forEach(ev => window.addEventListener(ev, () => _overlay && !_overlay.contains(document.activeElement?.closest?.('input')) && refresh()));
+  ['offline:uiChanged', 'netPolicy:changed', 'offline:stateChanged', 'p2p:changed', 'transfer-activity:changed'].forEach(ev => window.addEventListener(ev, () => _overlay && !_overlay.contains(document.activeElement?.closest?.('input')) && refresh()));
 }
 
 export default { initOfflineModal, openOfflineModal, closeOfflineModal };
