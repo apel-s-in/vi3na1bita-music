@@ -1,4 +1,5 @@
 import { getAudioSourceOrder } from '../core/audio-source-policy.js';
+import { recordTransferActivity } from '../offline/transfer-activity.js';
 
 const _tr=new Map(),_alb=new Map(),_cfg=new Map(),_albTr=new Map(),_pHlth=new Map();
 const toUrl=(b,r)=>{try{const cB=String(b).replace(/\/+$/,'')+'/';return/^https?:\/\//i.test(cB)&&r?new URL(String(r).replace(/^(\.\/|\/)+/,''),cB).toString():null;}catch{return null;}};
@@ -57,10 +58,12 @@ export const fetchAudioBlob = async (uid, { signal, timeoutMs = 45000 } = {}) =>
       if (type.includes('text/html') || type.includes('application/json')) throw new Error('invalid_audio_response');
       const blob = await response.blob();
       if (blob.size < 1024) throw new Error('invalid_audio_size');
+      recordTransferActivity({ uid, title: getTrackByUid(uid)?.title, action: 'download', source: candidate.provider, status: 'success', bytes: blob.size });
       return { ...candidate, blob, quality: 'lo' };
     } catch (error) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       lastError = error;
+      recordTransferActivity({ uid, title: getTrackByUid(uid)?.title, action: 'download', source: candidate.provider, status: 'failed', message: error.message });
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
