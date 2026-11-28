@@ -1,0 +1,72 @@
+[
+  {
+    "test": "real_yandex_webseed",
+    "result": {
+      "ok": true,
+      "size": 5200551,
+      "ms": 15729
+    }
+  },
+  {
+    "test": "real_yandex_http",
+    "result": {
+      "ok": true,
+      "size": 5200551
+    }
+  },
+  {
+    "test": "two_browsers_webrtc",
+    "result": {
+      "ok": true,
+      "size": 5200551,
+      "ms": 24000
+    }
+  },
+  {
+    "test": "atomic_cache_expiration",
+    "result": {
+      "ok": true
+    }
+  },
+  {
+    "test": "policies_restored_after_reset",
+    "result": {
+      "ok": true
+    }
+  },
+  {
+    "test": "manager_http_fallback_and_offline_ui",
+    "result": {
+      "ok": true,
+      "ui": true,
+      "owner": true
+    }
+  },
+  {
+    "test": "single_owner_across_tabs",
+    "result": {
+      "ok": true
+    }
+  },
+  {
+    "test": "enabled_no_peers_http_fallback",
+    "result": {
+      "ok": true,
+      "ms": 8087,
+      "fallbacks": 0
+    }
+  },
+  {
+    "test": "stop_cleans_client",
+    "result": {
+      "ok": true
+    }
+  },
+  {
+    "test": "page_errors",
+    "result": {
+      "ok": true,
+      "errors": []
+    }
+  }
+]

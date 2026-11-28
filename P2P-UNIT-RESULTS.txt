@@ -1,0 +1,45 @@
+TAP version 13
+# Subtest: torrent identity is deterministic; changes to bytes change infoHash
+ok 1 - torrent identity is deterministic; changes to bytes change infoHash
+  ---
+  duration_ms: 4.708663
+  ...
+# Subtest: all pieces verified, corrupted content and truncation rejected
+ok 2 - all pieces verified, corrupted content and truncation rejected
+  ---
+  duration_ms: 11.320589
+  ...
+# Subtest: cloud eligibility does not extend expiration; mobile and desktop limits
+ok 3 - cloud eligibility does not extend expiration; mobile and desktop limits
+  ---
+  duration_ms: 0.446459
+  ...
+# Subtest: unknown networks and hidden pages are paused unless explicitly allowed
+ok 4 - unknown networks and hidden pages are paused unless explicitly allowed
+  ---
+  duration_ms: 0.269757
+  ...
+# Subtest: piece store supports ranged reads and releases temporary bytes
+ok 5 - piece store supports ranged reads and releases temporary bytes
+  ---
+  duration_ms: 1.842372
+  ...
+# Subtest: Disk expired link is refreshed once and oversized body is rejected
+ok 6 - Disk expired link is refreshed once and oversized body is rejected
+  ---
+  duration_ms: 19.716456
+  ...
+# Subtest: shipped catalog contains reproducible single-file torrent descriptions
+ok 7 - shipped catalog contains reproducible single-file torrent descriptions
+  ---
+  duration_ms: 33.668775
+  ...
+1..7
+# tests 7
+# suites 0
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 143.011058
