@@ -4,7 +4,21 @@
     "result": {
       "ok": true,
       "size": 5200551,
-      "ms": 15729
+      "ms": 18662,
+      "provider": "webtorrent-yandex",
+      "activity": [
+        {
+          "id": "1795909004563-xoa93a",
+          "at": 1795909004563,
+          "uid": "MZD-01",
+          "title": "",
+          "action": "download",
+          "source": "yandex",
+          "status": "success",
+          "bytes": 5200551,
+          "message": ""
+        }
+      ]
     }
   },
   {
@@ -19,7 +33,7 @@
     "result": {
       "ok": true,
       "size": 5200551,
-      "ms": 24000
+      "ms": 23989
     }
   },
   {
@@ -52,8 +66,8 @@
     "test": "enabled_no_peers_http_fallback",
     "result": {
       "ok": true,
-      "ms": 8087,
-      "fallbacks": 0
+      "ms": 8068,
+      "fallbacks": 1
     }
   },
   {
