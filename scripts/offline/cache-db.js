@@ -5,6 +5,24 @@ const db = () => { if (!_db) throw new Error('cache-db not opened.'); return _db
 const read = (s, fn) => new Promise((res, rej) => { const r = fn(db().transaction(s, 'readonly').objectStore(s)); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 const write = (s, fn) => new Promise((res, rej) => { const tx = db().transaction(s, 'readwrite'); fn(tx.objectStore(s)); tx.oncomplete = () => res(true); tx.onerror = () => rej(tx.error); });
 export const setAudioBlob = (uid, q, blob) => write('audio', s => s.put({ uid, quality: String(q) === 'lo' ? 'lo' : 'hi', blob }));
+export const commitDownloadedAudio = (uid, blob, { signal, requiredKind } = {}) => new Promise((resolve, reject) => {
+  const tx = db().transaction(['audio', 'trackMeta'], 'readwrite');
+  const abort = () => { try { tx.abort(); } catch {} };
+  signal?.addEventListener('abort', abort, { once: true });
+  const request = tx.objectStore('trackMeta').get(uid);
+  request.onsuccess = () => {
+    const meta = request.result || { uid };
+    if (signal?.aborted || window.__accountDataSwitching ||
+      (requiredKind === 'pinned' && meta.type !== 'pinned') ||
+      (requiredKind === 'cloud' && !(meta.type === 'cloud' && meta.cloudExpiresAt > Date.now()))) { abort(); return; }
+    tx.objectStore('audio').put({ uid, quality: 'lo', blob });
+    tx.objectStore('trackMeta').put({ ...meta, uid, quality: 'lo', size: blob.size, cachedComplete: true, needsReCache: false, needsUpdate: false, lastAccessedAt: Date.now() });
+  };
+  const cleanup = () => signal?.removeEventListener('abort', abort);
+  tx.oncomplete = () => { cleanup(); resolve(true); };
+  tx.onerror = () => { cleanup(); reject(tx.error); };
+  tx.onabort = () => { cleanup(); reject(tx.error || new DOMException('Aborted', 'AbortError')); };
+});
 export const getAudioBlob = async (uid, q) => (await read('audio', s => s.get([uid, q])))?.blob || null;
 export const deleteAudio = uid => write('audio', s => { s.delete([uid, 'hi']); s.delete([uid, 'lo']); });
 export const deleteAudioVariant = (uid, q) => write('audio', s => s.delete([uid, q]));
@@ -94,6 +112,13 @@ export const applyAccountCachePolicies = async (
     }
 
     await setTrackMeta(meta.uid, next);
+  }
+
+  const existing = new Set(rows.map(row => String(row.uid)));
+  for (const [uid, policy] of Object.entries(policies || {})) {
+    if (!existing.has(uid) && policy && typeof policy === 'object') {
+      await setTrackMeta(uid, { ...pickAccountCachePolicy(policy), cachedComplete: false });
+    }
   }
 
   window.dispatchEvent(new CustomEvent(

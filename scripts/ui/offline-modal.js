@@ -1,3 +1,4 @@
+import { p2pRecovery } from '../offline/p2p-recovery.js';
 import { getOfflineManager } from '../offline/offline-manager.js';
 import * as Net from '../offline/net-policy.js';
 import { estimateUsage, getAllTrackMetas } from '../offline/cache-db.js';
@@ -47,13 +48,40 @@ const refresh = async () => {
   const sUpd = '<div class="om-list-empty">Автоматическая и ручная проверка обновлений кэша временно отключена до пересмотра offline-механизма.</div>';
   const sDl = `<div class="om-dl-stats"><div class="om-dl-stat"><span class="om-dl-stat__num">${dl.active}</span><span class="om-dl-stat__label">Активных</span></div><div class="om-dl-stat"><span class="om-dl-stat__num">${dl.queued}</span><span class="om-dl-stat__label">В очереди</span></div></div><button class="om-btn om-btn--ghost om-fullw" data-action="dl-toggle">${_dlPaused ? '▶ Возобновить' : '⏸ Пауза'}</button>`;
   
-  body.innerHTML = tplSect('📦', 'Хранилище', sStorage) + tplSect('🌐', 'Сетевая политика', sNet) + tplSect('🔒', 'Pinned и Cloud', sPC) + tplSect('!', 'Треки с обновлениями', sUpd) + tplSect('⚙️', 'Режимы', sModes) + tplSect('⬇️', 'Загрузки', sDl, true);
+  const p2p = p2pRecovery.status(), ps = p2p.settings;
+  const sP2P = `<div class="om-mode-card__desc">Эксперимент: восстановление кэша с Яндекс Диска и через прямой обмен. Участники соединения могут видеть ваш IP-адрес. Работает, пока приложение открыто.</div>
+    ${tplTog('p2p-enabled', ps.enabled, 'Восстановление: ' + (ps.enabled ? 'ВКЛ' : 'ВЫКЛ'))}
+    <div class="om-mt10">${tplTog('p2p-receive', ps.receive, 'Получать от пользователей', true)}</div>
+    <div class="om-mt8">${tplTog('p2p-share', ps.share, 'Раздавать сохранённые треки', true)}</div>
+    <div class="om-mt8">${tplTog('p2p-yandex', ps.yandex, 'Использовать Яндекс Диск', true)}</div>
+    <div class="om-mt8">${tplTog('p2p-webSeed', ps.webSeed, 'Яндекс Диск в WebTorrent', true)}</div>
+    <div class="om-mt8">${tplTog('p2p-cellular', ps.cellular, 'Разрешить мобильную сеть', true)}</div>
+    <div class="om-mt8">${tplTog('p2p-unknownNetwork', ps.unknownNetwork, 'Разрешить сеть неизвестного типа', true)}</div>
+    <div class="om-mode-card__desc om-mt8">Если браузер не определяет тип сети, требуется ручное разрешение. Оно может разрешить и мобильный трафик.</div>
+    <div class="om-traffic om-mt10">${trRow('Получено за сеанс:', p2p.downloaded)}${trRow('Отдано за сеанс:', p2p.uploaded)}
+    <div class="om-traffic__row"><span>Восстановлено / HTTP-резерв</span><span>${p2p.restored} / ${p2p.fallbacks}</span></div>
+    <div class="om-traffic__row"><span>Загрузки / раздачи / соединения</span><span>${p2p.active} / ${p2p.seeds} / ${p2p.peers}</span></div>
+    <div class="om-mode-card__desc">${esc(p2p.reason)}</div></div>
+    <button class="om-btn om-btn--outline om-fullw om-mt10" data-action="p2p-turbo">${p2p.turbo ? 'Остановить турборежим' : 'Турборежим восстановления'}</button>
+    <div class="om-mode-card__desc om-mt8">Турборежим увеличивает число загрузок с Диска и от участников: ${p2p.limits.downloads} одновременно сейчас. Расход трафика и ресурсов возрастает.</div>
+    <button class="om-btn om-btn--outline om-fullw om-mt10" data-action="p2p-library">Скачать всю аудиотеку в Lo</button>
+    <div class="om-mode-card__desc om-mt8">Загруженные файлы сохраняются для раздачи и занимают место. Раздачи чередуются с лимитом ${p2p.limits.seeds} трека. Для отдачи включите отдельное разрешение выше.</div>`;
+  body.innerHTML = tplSect('📦', 'Хранилище', sStorage) + tplSect('🌐', 'Сетевая политика', sNet) + tplSect('🔒', 'Pinned и Cloud', sPC) + tplSect('!', 'Треки с обновлениями', sUpd) + tplSect('⚙️', 'Режимы', sModes) + tplSect('🕸', 'Восстановление и раздача', sP2P) + tplSect('⬇️', 'Загрузки', sDl, true);
   body.scrollTop = scroll;
 };
 
 async function handleAction(e) {
   const el = e.target.closest?.('[data-action]'); if (!el || el.disabled) return;
   const act = el.dataset.action, om = getOfflineManager();
+  if (act.startsWith('p2p-')) {
+    try {
+      const key = act.slice(4);
+      if (key === 'turbo') await p2pRecovery.setTurbo(!p2pRecovery.turbo);
+      else if (key === 'library') { confirmBox({title:'Скачать всю аудиотеку?',textHtml:'Будут загружены все треки Lo. Это расходует трафик и место на устройстве.',confirmText:'Скачать',onConfirm:()=>p2pRecovery.downloadLibrary().catch(error=>window.NotificationSystem?.error?.(error.message))}); }
+      else await p2pRecovery.configure({[key]:!p2pRecovery.settings[key]});
+    } catch(error) { window.NotificationSystem?.error?.(error.message); }
+    await refresh(); return;
+  }
   const handleQ = async (nq, isR2) => {
     if ((isR2 ? om.getCQ() : om.getQuality()) === nq) return;
     let cnt = 0, bts = 0;
@@ -81,7 +109,7 @@ async function handleAction(e) {
       if (!isR2) return doRun();
       confirmBox({ title: 'Re-cache (R2)', textHtml: `Будут перекачаны треки в качестве ${tQ === 'lo' ? 'Lo' : 'Hi'}.<br>Порядок: окно PREV/CUR/NEXT → 🔒 pinned → ☁ cloud → 🧠 dynamic.<br>${winUids.length ? `Окно: ${winUids.length} UID.` : ''}`, confirmText: 'Далее', cancelText: 'Отмена', onConfirm: () => confirmBox({ title: 'Re-cache (R2)', textHtml: `Будет перекачано: <strong>${uC}</strong> UID<br>Объём: <strong>${fMB(bts)}</strong>`, confirmText: 'Начать', cancelText: 'Отмена', onConfirm: doRun }) });
     },
-    'apply-cloud': async () => { await om.confirmApplyCloudSettings({ newN: Math.max(1, parseInt($('#inp-n', _overlay)?.value || '5')), newD: Math.max(1, parseInt($('#inp-d', _overlay)?.value || '31')) }); refresh(); window.NotificationSystem?.success?.('Настройки применены'); },
+    'apply-cloud': async () => { await om.confirmApplyCloudSettings({ newN: Math.max(1, parseInt($('#inp-n', _overlay)?.value || '2')), newD: Math.max(1, parseInt($('#inp-d', _overlay)?.value || '28')) }); refresh(); window.NotificationSystem?.success?.('Настройки применены'); },
     'apply-r2-dyn': async () => { if (om.setDynamicLimitMB) await om.setDynamicLimitMB(Math.max(0, parseInt($('#inp-dyn-mb', _overlay)?.value || '0'))); refresh(); window.NotificationSystem?.success?.('Лимит Dynamic применён'); },
     'list-item-act': async () => { await om.togglePinned(el.dataset.uid); refresh(); },
     'list-item-del': () => confirmBox({ title: 'Удалить трек из кэша?', textHtml: 'Будет удалён только локальный аудиофайл. Глобальная статистика, достижения и Осколки сохранятся.', confirmText: 'Удалить', onConfirm: async () => { await om.removeCached(el.dataset.uid); refresh(); } }),
@@ -100,14 +128,15 @@ export function openOfflineModal() {
   _overlay.addEventListener('click', e => e.target === _overlay && closeOfflineModal());
   $('.om-header__close', _overlay)?.addEventListener('click', closeOfflineModal);
   $('.om-modal', _overlay).addEventListener('click', e => handleAction(e).catch(console.error));
+  _overlay._refreshTimer = setInterval(() => { if (_overlay && document.activeElement?.tagName !== 'INPUT') refresh(); }, 2000);
   refresh();
 }
 
-export function closeOfflineModal() { try { _overlay?.remove(); } catch {} _overlay = null; }
+export function closeOfflineModal() { clearInterval(_overlay?._refreshTimer); try { _overlay?.remove(); } catch {} _overlay = null; }
 export function initOfflineModal() {
   if (!window.Utils?.func?.initOnce?.('ui:offline-modal:init', () => {})) return;
   document.getElementById('offline-btn')?.addEventListener('click', e => e.target?.classList?.contains('offline-btn-alert') ? window.NotificationSystem?.show?.('Есть треки для обновления', 'info', 6000) : openOfflineModal());
-  ['offline:uiChanged', 'netPolicy:changed', 'offline:stateChanged'].forEach(ev => window.addEventListener(ev, () => _overlay && refresh()));
+  ['offline:uiChanged', 'netPolicy:changed', 'offline:stateChanged', 'p2p:changed'].forEach(ev => window.addEventListener(ev, () => _overlay && !_overlay.contains(document.activeElement?.closest?.('input')) && refresh()));
 }
 
 export default { initOfflineModal, openOfflineModal, closeOfflineModal };
