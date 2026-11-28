@@ -27,4 +27,3 @@ export const renderProfileSettings = root => {
 };
 
 export default { renderProfileSettings };
-

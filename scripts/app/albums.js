@@ -298,4 +298,3 @@ class AlbumsManager {
 }
 W.AlbumsManager = new AlbumsManager();
 export default W.AlbumsManager;
-

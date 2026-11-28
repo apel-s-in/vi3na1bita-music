@@ -97,4 +97,3 @@ export const ensurePopulated=async()=>window.Utils.func.memoAsyncOnce('app:track
 export const resetSourceCache=()=>{_pHlth.clear();_tr.clear();_alb.clear();_cfg.clear();_albTr.clear();try{Object.keys(sessionStorage).filter(k=>k.startsWith('tr:cfg:')).forEach(k=>sessionStorage.removeItem(k));}catch{}};
 window.TrackRegistry={getStaticCandidates,getAudioCandidates,fetchAudioBlob,registerTrack,getTrackByUid,getAllUids,getAlbumTitle,ensurePopulated,getAlbumConfig,getTracksForAlbum,getSmartUrlInfo,resetSourceCache,hasTrackProfile,getTrackProfilePreview,getTrackProfile};
 export default window.TrackRegistry;
-

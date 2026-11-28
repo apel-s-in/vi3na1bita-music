@@ -321,4 +321,3 @@ class GalleryManager {
 
 W.GalleryManager = new GalleryManager();
 export default W.GalleryManager;
-

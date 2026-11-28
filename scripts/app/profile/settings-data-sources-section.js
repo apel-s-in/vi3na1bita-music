@@ -50,4 +50,3 @@ export const bindDataSourcesSettingsSection = root => {
   host.parentElement.previousElementSibling?.addEventListener('click', render);
   render();
 };
-
