@@ -140,7 +140,7 @@ F всегда относится к playing-context, а не к просто о
 [/scripts/app/push/] loyalty-reminders.js, web-push.js
 [/scripts/app/shards/] reward-notifier.js, view.js, wallet-service.js
 [/scripts/app/showcase/] actions.js, edit.js, index.js, lyrics-search.js, modals.js, playlists.js, render.js, search.js, store.js
-[/scripts/ci/] generate-listen-catalog.mjs, generate-lyrics-index.mjs, generate-track-profiles-index.mjs, lint-sw.mjs, normalize-track-profile.mjs, sync-version.mjs, test-audio-sources.mjs, test-backup-coordinator.mjs, test-backup-scheduler.mjs, test-cloudru-worker.mjs, test-data-sources-browser.py, test-data-sources-real-worker.py, test-recommendation-score.mjs, test-stats-v5.mjs, test-track-similarity.mjs, validate-content.mjs, validate-contracts.mjs, validate-intel-profiles.mjs, validate-jsdelivr.mjs, validate-manifest.mjs
+[/scripts/ci/] generate-listen-catalog.mjs, generate-lyrics-index.mjs, generate-p2p-catalog.mjs, generate-track-profiles-index.mjs, lint-sw.mjs, normalize-track-profile.mjs, sync-version.mjs, test-audio-sources.mjs, test-backup-coordinator.mjs, test-backup-scheduler.mjs, test-cloudru-worker.mjs, test-data-sources-browser.py, test-data-sources-real-worker.py, test-p2p.mjs, test-recommendation-score.mjs, test-stats-v5.mjs, test-track-similarity.mjs, validate-content.mjs, validate-contracts.mjs, validate-intel-profiles.mjs, validate-jsdelivr.mjs, validate-manifest.mjs
 [/scripts/ci/contracts/] backup-analytics.mjs
 [/scripts/core/] app-activity.js, audio-source-policy.js, bootstrap.js, cloud-usage-meter.js, config.js, device-context.js, device-identity.js, device-linking.js, device-profile.js, favorites-manager.js, social-session.js, static-media-catalog.js, static-media.js, timezone-policy.js, utils.js, yandex-auth.js, yandex-backup-v7.js
 [/scripts/e2e/] favorites.spec.js, player.spec.js, playwright.config.js, utils.js
@@ -8260,7 +8260,6 @@ export const getSharedSnapshotLocalEntries = raw => Object.fromEntries(Object.en
 export const getDeviceSnapshotLocalEntries = raw => Object.fromEntries(Object.entries(raw || {}).filter(([k]) => isDeviceStorageKey(k)));
 export default { SHARED_STORAGE_KEYS, DEVICE_STORAGE_KEYS, TRANSIENT_STORAGE_KEYS, ALL_SNAPSHOT_STORAGE_KEYS, SHARED_STORAGE_KEY_SET, DEVICE_STORAGE_KEY_SET, TRANSIENT_STORAGE_KEY_SET, ALL_SNAPSHOT_STORAGE_KEY_SET, PLAYBACK_SENSITIVE_DEVICE_KEYS, shouldStoreInSnapshot, isSharedStorageKey, isDeviceStorageKey, isTransientStorageKey, collectSharedSnapshotLocalStorage, getSharedSnapshotLocalEntries, getDeviceSnapshotLocalEntries };
 
-
 //=================================================
 // FILE: /scripts/analytics/stats-aggregator.js
 // Live materialization Stats shard v5.
@@ -8356,7 +8355,7 @@ export class StatsAggregator {
         projectionToStatsRows(projection)
           .filter(row => Number(row.globalFullListenCount || 0) > 0)
           .forEach(row => {
-            const threshold = parseInt(localStorage.getItem('cloud:listenThreshold'), 10) || 5;
+            const threshold = parseInt(localStorage.getItem('cloud:listenThreshold'), 10) || 2;
             const total = Number(rows.get(row.uid)?.globalFullListenCount || 0);
             if (total >= threshold && !window._isRestoring) {
               window.dispatchEvent(new CustomEvent('analytics:cloudThresholdReached', {
@@ -16964,6 +16963,98 @@ async function main(){if(!fs.existsSync(AF))process.exit(2);const albs=JSON.pars
 main().catch(()=>process.exit(2));
 
 //=================================================
+// FILE: /scripts/ci/generate-p2p-catalog.mjs
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const publicKey = 'https://disk.yandex.ru/d/CMICLN7Um7QnKw';
+const api = 'https://cloud-api.yandex.net/v1/disk/public/resources';
+const pieceLength = 262144, maxBytes = 40 * 1048576;
+const trackers = ['wss://tracker.openwebtorrent.com', 'wss://tracker.webtorrent.dev'];
+const sha1 = bytes => createHash('sha1').update(bytes).digest('hex');
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+export function bencode(value) {
+  if (Buffer.isBuffer(value)) return Buffer.concat([Buffer.from(`${value.length}:`), value]);
+  if (typeof value === 'string') return bencode(Buffer.from(value));
+  if (typeof value === 'number') return Buffer.from(`i${value}e`);
+  if (Array.isArray(value)) return Buffer.concat([Buffer.from('l'), ...value.map(bencode), Buffer.from('e')]);
+  return Buffer.concat([Buffer.from('d'), ...Object.keys(value).sort().flatMap(key => [bencode(key), bencode(value[key])]), Buffer.from('e')]);
+}
+export function describe(uid, path, bytes) {
+  if (!bytes.length || bytes.length > maxBytes) throw new Error(`invalid_audio_size: ${uid}`);
+  const pieces = [];
+  for (let offset = 0; offset < bytes.length; offset += pieceLength) pieces.push(sha1(bytes.subarray(offset, offset + pieceLength)));
+  const name = `${encodeURIComponent(uid)}.mp3`;
+  const info = { length: bytes.length, name, 'piece length': pieceLength, pieces: Buffer.from(pieces.join(''), 'hex') };
+  const infoHash = sha1(bencode(info));
+  const torrent = bencode({ announce: trackers[0], 'announce-list': trackers.map(t => [t]), info });
+  return { uid, path, size: bytes.length, pieceLength, pieces, infoHash, sha256: sha256(bytes), torrent: torrent.toString('base64') };
+}
+async function get(url) {
+  let last;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(90000) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response;
+    } catch (error) { last = error; if (attempt < 2) await new Promise(r => setTimeout(r, 1000 * (attempt + 1))); }
+  }
+  throw last;
+}
+async function link(path) {
+  const url = new URL(`${api}/download`);
+  url.searchParams.set('public_key', publicKey); url.searchParams.set('path', path);
+  const { href } = await (await get(url)).json();
+  if (!href || !href.startsWith('https://')) throw new Error('invalid_download_link');
+  return href;
+}
+async function readDisk(path) { return Buffer.from(await (await get(await link(path))).arrayBuffer()); }
+async function metadata(path) {
+  const url = new URL(api); url.searchParams.set('public_key', publicKey); url.searchParams.set('path', path);
+  return (await get(url)).json();
+}
+export async function generate() {
+  const index = JSON.parse(await readFile(resolve(root, 'albums.json'), 'utf8'));
+  const albums = Array.isArray(index) ? index : index.albums;
+  if (!Array.isArray(albums)) throw new Error('invalid_albums_index');
+  let previous = { tracks: {} };
+  try { previous = JSON.parse(await readFile(resolve(root, 'data/p2p/catalog-v1.json'), 'utf8')); } catch {}
+  const output = resolve(root, 'data/p2p'), tracks = {};
+  await mkdir(resolve(output, 'torrents'), { recursive: true });
+  for (const album of albums.filter(a => a.key && !a.key.startsWith('__') && a.key !== 'gallery')) {
+    const configPath = `/albums/${album.key}/config.json`;
+    let config;
+    try { config = JSON.parse(await readFile(resolve(root, configPath.slice(1)), 'utf8')); }
+    catch { config = JSON.parse((await readDisk(configPath)).toString('utf8')); }
+    for (const item of config.tracks || []) {
+      const uid = String(item.uid || '').trim(), rel = String(item.audio_low || '');
+      if (!uid || !rel || rel.startsWith('/') || rel.split('/').some(p => p === '..') || /[?#\\]/.test(rel)) throw new Error(`invalid_track: ${album.key}`);
+      if (tracks[uid]) throw new Error(`duplicate_uid: ${uid}`);
+      const path = `/albums/${album.key}/${rel}`;
+      const meta = await metadata(path), old = previous.tracks?.[uid];
+      if (!(meta.size > 0 && meta.size <= maxBytes) || !meta.sha256) throw new Error(`invalid_disk_metadata: ${uid}`);
+      let track;
+      if (old?.path === path && old.sha256 === meta.sha256 && old.size === meta.size && old.pieceLength === pieceLength && old.torrent) track = old;
+      else {
+        const bytes = await readDisk(path);
+        if (sha256(bytes) !== meta.sha256) throw new Error(`disk_sha256_mismatch: ${uid}`);
+        track = describe(uid, path, bytes);
+      }
+      tracks[uid] = track;
+      await writeFile(resolve(output, 'torrents', `${track.infoHash}.torrent`), Buffer.from(track.torrent, 'base64'));
+      console.log(`${uid}: ${track.infoHash}${track === old ? ' unchanged' : ''}`);
+    }
+  }
+  if (!Object.keys(tracks).length) throw new Error('empty_catalog');
+  const sorted = Object.fromEntries(Object.entries(tracks).sort(([a], [b]) => a.localeCompare(b, 'en')));
+  await writeFile(resolve(output, 'catalog-v1.json'), JSON.stringify({ version: 1, publicKey, tracks: sorted }, null, 2) + '\n');
+  console.log(`Generated ${Object.keys(tracks).length} single-file torrents`);
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await generate();
+
+//=================================================
 // FILE: /scripts/ci/generate-track-profiles-index.mjs
 #!/usr/bin/env node
 import fs from 'node:fs';
@@ -17398,7 +17489,6 @@ await assert.rejects(run(`fetchAudioBlob('DEMO-01')`), /network_not_allowed/); c
 assert.equal(calls.length, 0); count++;
 console.log(`Audio sources: ${count} behavioral assertions passed`);
 
-
 //=================================================
 // FILE: /scripts/ci/test-backup-coordinator.mjs
 #!/usr/bin/env node
@@ -17731,6 +17821,91 @@ assert.equal(await request(cloud+'albums/demo/audio_low/01.mp3',{headers:{Range:
 assert.equal(run("StaticMedia.assetPath('https://functions.yandexcloud.net/example')"),null);
 assert.equal(run("StaticMedia.assetPath('"+base+"data/private.json')"),null);count++;
 console.log(`Worker data routing: ${count} behavioral scenarios passed`);
+
+//=================================================
+// FILE: /scripts/ci/test-p2p.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
+import { describe } from './generate-p2p-catalog.mjs';
+import { eligible, limits, networkReason, DEFAULT_SETTINGS } from '../offline/p2p-config.js';
+import { verifyBlob, pieceStore } from '../offline/p2p-catalog.js';
+import { fetchDiskBlob, downloadLink, bounded } from '../offline/yandex-disk-source.js';
+Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'Desktop', onLine: true, connection: { type: 'wifi' } }, configurable: true });
+globalThis.window = { NetPolicy: { isNetworkAllowed: () => true } };
+globalThis.document = { hidden: false };
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
+const bytes = Buffer.alloc(700000, 19);
+const track = describe('TEST-01', '/albums/test/audio_low/01.mp3', bytes);
+test('torrent identity is deterministic; changes to bytes change infoHash', () => {
+  assert.deepEqual(describe(track.uid, track.path, bytes), track);
+  const changed = Buffer.from(bytes); changed[0]++;
+  assert.notEqual(describe(track.uid, track.path, changed).infoHash, track.infoHash);
+});
+test('all pieces verified, corrupted content and truncation rejected', async () => {
+  await verifyBlob(new Blob([bytes]), track);
+  const changed = Buffer.from(bytes); changed[300000]++;
+  await assert.rejects(verifyBlob(new Blob([changed]), track), /piece_mismatch/);
+  await assert.rejects(verifyBlob(new Blob([bytes.subarray(1)]), track), /size_mismatch/);
+});
+test('cloud eligibility does not extend expiration; mobile and desktop limits', () => {
+  const expired = { type: 'cloud', cloudExpiresAt: Date.now() - 1 };
+  assert.equal(eligible(expired), false);
+  assert.equal(eligible({ type: 'pinned' }), true);
+  assert.equal(limits(false).downloads, 3);
+  navigator.userAgent = 'iPhone'; assert.equal(limits(false).downloads, 1); assert.equal(limits(false).seeds, 1);
+  navigator.userAgent = 'Desktop'; assert.equal(expired.cloudExpiresAt < Date.now(), true);
+});
+test('unknown networks and hidden pages are paused unless explicitly allowed', () => {
+  const settings = { ...DEFAULT_SETTINGS, enabled: true };
+  assert.equal(networkReason(settings), '');
+  navigator.connection.type = undefined;
+  assert.match(networkReason(settings), /неизвестен/);
+  assert.equal(networkReason({ ...settings, unknownNetwork: true }), '');
+  navigator.connection.type = 'cellular'; assert.match(networkReason(settings), /Мобильная/);
+  document.hidden = true; assert.match(networkReason(settings), /скрыто/);
+  document.hidden = false; navigator.connection.type = 'wifi';
+});
+test('piece store supports ranged reads and releases temporary bytes', async () => {
+  const Store = pieceStore(track), store = new Store(track.pieceLength);
+  for (let index = 0; index < track.pieces.length; index++) await new Promise((resolve, reject) => store.put(index, bytes.subarray(index * track.pieceLength, (index + 1) * track.pieceLength), error => error ? reject(error) : resolve()));
+  assert.equal(store.toBlob().size, bytes.length);
+  const chunk = await new Promise((resolve, reject) => store.get(1, { offset: 10, length: 40 }, (error, value) => error ? reject(error) : resolve(value)));
+  assert.deepEqual(Buffer.from(chunk), bytes.subarray(track.pieceLength + 10, track.pieceLength + 50));
+  store.close(); assert.equal(store.chunks.size, 0);
+  const SeedStore = pieceStore(track, new Blob([bytes])), seed = new SeedStore(track.pieceLength);
+  const last = await new Promise((resolve, reject) => seed.get(2, (error, value) => error ? reject(error) : resolve(value)));
+  assert.equal(last.length, bytes.length - 2 * track.pieceLength); seed.destroy();
+});
+test('Disk expired link is refreshed once and oversized body is rejected', async () => {
+  const original = globalThis.fetch; let apiCalls = 0, fileCalls = 0;
+  globalThis.fetch = async url => {
+    if (String(url).includes('cloud-api.')) { apiCalls++; return Response.json({ href: `https://downloader.disk.yandex.ru/test/${apiCalls}` }); }
+    fileCalls++;
+    return fileCalls === 1 ? new Response('', { status: 403 }) : new Response(bytes);
+  };
+  try {
+    assert.equal((await fetchDiskBlob('/test-refresh', { maxBytes: bytes.length })).size, bytes.length);
+    assert.equal(apiCalls, 2);
+    await assert.rejects(fetchDiskBlob('/test-oversize', { maxBytes: 10 }), /audio_too_large/);
+    const c = new AbortController(); c.abort();
+    await assert.rejects(downloadLink('/test-abort', { signal: c.signal }), { name: 'AbortError' });
+  } finally { globalThis.fetch = original; }
+});
+
+test('shipped catalog contains reproducible single-file torrent descriptions', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { createHash } = await import('node:crypto');
+  const { bencode } = await import('./generate-p2p-catalog.mjs');
+  const data = JSON.parse(await readFile(new URL('../../data/p2p/catalog-v1.json', import.meta.url)));
+  assert.ok(Object.keys(data.tracks).length > 0);
+  for (const [uid, track] of Object.entries(data.tracks)) {
+    const info = {length:track.size,name:`${encodeURIComponent(uid)}.mp3`,'piece length':track.pieceLength,pieces:Buffer.from(track.pieces.join(''),'hex')};
+    assert.equal(createHash('sha1').update(bencode(info)).digest('hex'),track.infoHash);
+    const stored=await readFile(new URL(`../../data/p2p/torrents/${track.infoHash}.torrent`,import.meta.url));
+    assert.deepEqual(stored,Buffer.from(track.torrent,'base64'));
+  }
+});
 
 //=================================================
 // FILE: /scripts/ci/test-recommendation-score.mjs
@@ -19875,7 +20050,6 @@ if (typeof window !== 'undefined') {
   window.SPECIAL_GAMES_KEY = APP_CONFIG.SPECIAL_GAMES_KEY;
   window.SPECIAL_FRIENDS_KEY = APP_CONFIG.SPECIAL_FRIENDS_KEY;
 }
-
 
 //=================================================
 // FILE: /scripts/core/device-context.js
