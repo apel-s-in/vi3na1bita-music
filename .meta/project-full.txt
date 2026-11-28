@@ -19995,7 +19995,7 @@ export default window.CloudUsageMeter;
 //=================================================
 // FILE: /scripts/core/config.js
 export const APP_CONFIG = {
-  APP_VERSION: '9.4.4',
+  APP_VERSION: '9.4.3',
   BUILD_DATE: '2026-11-28',
   PROMOCODE: 'VITRINA2025',
   ICON_ALBUMS_ORDER: [
