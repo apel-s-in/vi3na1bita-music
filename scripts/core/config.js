@@ -1,5 +1,5 @@
 export const APP_CONFIG = {
-  APP_VERSION: '9.4.2',
+  APP_VERSION: '9.5.0',
   BUILD_DATE: '2026-11-28',
   PROMOCODE: 'VITRINA2025',
   ICON_ALBUMS_ORDER: [
@@ -48,3 +48,4 @@ if (typeof window !== 'undefined') {
   window.SPECIAL_GAMES_KEY = APP_CONFIG.SPECIAL_GAMES_KEY;
   window.SPECIAL_FRIENDS_KEY = APP_CONFIG.SPECIAL_FRIENDS_KEY;
 }
+

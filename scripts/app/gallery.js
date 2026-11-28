@@ -6,17 +6,86 @@ const D = document;
 const $ = id => D.getElementById(id);
 const BASE = 'https://vi3na1bita.s3.cloud.ru/albums/gallery/';
 const LOGO = 'https://vi3na1bita.s3.cloud.ru/img/logo.png';
-const C404 = 'gallery_404_cache:cloudru-v1';
+
 const MAP = { krevetochka: '00', 'mezhdu-zlom-i-dobrom': '01', 'golos-dushi': '02', 'odnazhdy-v-skazke': '03', 'ne-vse-ravno': '04', neizvestniy: '05', 'v-ssore': '06', 'byt-igrushkoy': '07' };
-const ss = (key, value) => value === undefined ? JSON.parse(sessionStorage.getItem(key) || '{}') : sessionStorage.setItem(key, JSON.stringify(value));
 
 class GalleryManager {
   it = [];
   idx = 0;
   tm = null;
-  pre = new Set();
+  pre = new Map();
+  pending = new Map();
+  queue = Promise.resolve();
+  controller = new AbortController();
+  albumKey = null;
+  loaded = false;
+  viewSeq = 0;
+  visibilityState = null;
+
+  visible() {
+    const wrap = $('cover-wrap');
+    return !D.hidden && !!wrap && wrap.getClientRects().length > 0 && getComputedStyle(wrap).visibility !== 'hidden';
+  }
+
+  releaseImages() {
+    this.controller.abort();
+    this.controller = new AbortController();
+    this.viewSeq++;
+    for (const url of this.pre.values()) URL.revokeObjectURL(url);
+    this.pre.clear();
+    this.pending.clear();
+    this.queue = Promise.resolve();
+    const slot = $('cover-slot');
+    if (slot) slot.innerHTML = '';
+  }
+
+  refreshVisibility() {
+    const visible = this.visible();
+    if (visible === this.visibilityState) return;
+    this.visibilityState = visible;
+    if (!visible) {
+      this.stop();
+      this.controller.abort();
+      this.viewSeq++;
+      return;
+    }
+    if (this.controller.signal.aborted) {
+      this.controller = new AbortController();
+      this.pending.clear();
+      this.queue = Promise.resolve();
+    }
+    if (!this.loaded && this.albumKey) this.loadGallery(this.albumKey);
+    else { this.show(this.idx); this.play(); }
+  }
+
+  ensureImage(item) {
+    const key = W.StaticMedia.assetPath(item.src) || item.src;
+    if (this.pre.has(key)) {
+      W.StaticMedia.report('cache', key);
+      return Promise.resolve(this.pre.get(key));
+    }
+    if (this.pending.has(key)) return this.pending.get(key);
+    const signal = this.controller.signal, sequence = this.loadSeq;
+    const task = this.queue.catch(() => {}).then(async () => {
+      if (!this.visible() || signal.aborted || sequence !== this.loadSeq) throw new DOMException('Aborted', 'AbortError');
+      const response = await W.StaticMedia.fetchResponse(item.src, { signal, cache: 'force-cache' });
+      const blob = await response.blob();
+      if (!this.visible() || signal.aborted || sequence !== this.loadSeq) throw new DOMException('Aborted', 'AbortError');
+      const url = URL.createObjectURL(blob);
+      while (this.pre.size >= 4) {
+        const oldest = this.pre.keys().next().value;
+        URL.revokeObjectURL(this.pre.get(oldest));
+        this.pre.delete(oldest);
+      }
+      this.pre.set(key, url);
+      return url;
+    });
+    this.queue = task;
+    this.pending.set(key, task);
+    task.finally(() => { if (this.pending.get(key) === task) this.pending.delete(key); }).catch(() => {});
+    return task;
+  }
   flip = 0;
-  meta = new Map();
   loadSeq = 0;
 
   initialize() {
@@ -67,7 +136,21 @@ class GalleryManager {
       }
     });
 
-    D.addEventListener('visibilitychange', () => D.hidden ? this.stop() : this.play());
+    D.addEventListener('visibilitychange', () => this.refreshVisibility());
+    this.visibilityState = this.visible();
+    if (wrap) {
+      const observer = new MutationObserver(() => this.refreshVisibility());
+      for (let node = wrap; node; node = node.parentElement) observer.observe(node, { attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
+      if (W.ResizeObserver) new ResizeObserver(() => this.refreshVisibility()).observe(wrap);
+    }
+    W.addEventListener('dataSources:changed', () => {
+      if (!this.visible()) return;
+      this.controller.abort();
+      this.controller = new AbortController();
+      this.pending.clear();
+      this.queue = Promise.resolve();
+      this.show(this.idx);
+    });
   }
 
   _norm(item, directory) {
@@ -79,21 +162,21 @@ class GalleryManager {
   }
 
   async _loadMeta(id) {
-    let items = this.meta.get(id);
-    if (items) return items;
-    const directory = `${BASE}${id}/`;
-    const data = await W.Utils.fetchCache.getJson({ key: `gallery:index:cloudru-v1:${id}`, url: `${directory}index.json`, ttlMs: 43200000, store: 'session', fetchInit: { cache: 'force-cache' } });
-    items = Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
-    this.meta.set(id, items);
-    return items;
+    const album = W.StaticMediaCatalog.find(item => item.gallery_id === id);
+    // These four files are pinned with the repository commit; no index request needed.
+    return album?.gallery_files || [];
   }
 
   async loadGallery(albumKey) {
+    this.albumKey = albumKey;
+    this.loaded = false;
     const sequence = ++this.loadSeq;
     this.stop();
+    this.releaseImages();
     this.it = [];
     this.idx = 0;
 
+    if (!this.visible()) return false;
     const id = MAP[albumKey];
     const slot = $('cover-slot');
     const directory = id ? `${BASE}${id}/` : '';
@@ -102,17 +185,16 @@ class GalleryManager {
     };
 
     let images = [];
-    if (id && !ss(C404)[id]) {
+    if (id) {
       try {
         const metadata = await this._loadMeta(id);
         images = metadata.map(item => this._norm(item, directory)).filter(Boolean);
-      } catch (error) {
-        if (String(error?.message || '').includes('404')) ss(C404, { ...ss(C404), [id]: 1 });
-      }
+      } catch {}
     }
 
     const recommendations = await buildGalleryRecommendationCards().catch(() => []);
-    if (sequence !== this.loadSeq) return false;
+    if (sequence !== this.loadSeq || !this.visible()) return false;
+    this.loaded = true;
 
     this.it = [...images, ...recommendations];
     if (this.it.length) {
@@ -126,7 +208,8 @@ class GalleryManager {
   }
 
   show(index) {
-    if (!this.it.length) return;
+    if (!this.it.length || !this.visible()) return;
+    const view = ++this.viewSeq, sequence = this.loadSeq;
     this.idx = Math.max(0, Math.min(this.it.length - 1, Number(index) || 0));
     const item = this.it[this.idx];
     const slot = $('cover-slot');
@@ -146,26 +229,32 @@ class GalleryManager {
       this.flip = 0;
     }
     const images = slot.querySelectorAll('img');
+    images.forEach(image => { image.onload = null; });
     const next = images[this.flip === 0 ? 1 : 0];
     const current = images[this.flip];
-    const preload = W.StaticMedia.bindImage(new Image());
-    preload.onload = () => {
-      next.src = item.src;
-      next.style.opacity = '1';
-      current.style.opacity = '0';
-      this.flip = this.flip === 0 ? 1 : 0;
-      this._pre();
-    };
-    preload.onerror = () => this._pre();
-    preload.src = item.src;
+    this.ensureImage(item).then(url => {
+      if (view !== this.viewSeq || sequence !== this.loadSeq || !this.visible()) return;
+      const previous = this.flip;
+      next.onload = () => {
+        if (view !== this.viewSeq || sequence !== this.loadSeq || !this.visible()) return;
+        next.style.opacity = '1';
+        current.style.opacity = '0';
+        current.removeAttribute('src');
+        this.flip = previous === 0 ? 1 : 0;
+        this._pre();
+      };
+      next.src = url;
+    }).catch(() => {});
   }
 
-  _pre() {
-    const next = this.it[(this.idx + 1) % this.it.length];
-    if (next?.type !== 'image' || !next.src || this.pre.has(next.src)) return;
-    if (this.pre.size > 20) this.pre.clear();
-    W.StaticMedia.bindImage(new Image()).src = next.src;
-    this.pre.add(next.src);
+  async _pre() {
+    const sequence = this.loadSeq;
+    for (let offset = 1; offset < this.it.length; offset++) {
+      if (sequence !== this.loadSeq || !this.visible()) return;
+      const item = this.it[(this.idx + offset) % this.it.length];
+      if (item?.type !== 'image') continue;
+      try { await this.ensureImage(item); } catch { return; }
+    }
   }
 
   _nav() {
@@ -174,7 +263,7 @@ class GalleryManager {
 
   play() {
     this.stop();
-    if (this.it.length <= 1 || D.hidden) return;
+    if (this.it.length <= 1 || !this.visible()) return;
     const current = this.it[this.idx];
     const delay = current?.type === 'recommendation' ? 9000 : 5000;
     this.tm = setTimeout(() => {
@@ -193,7 +282,9 @@ class GalleryManager {
     this.loadSeq++;
     this.stop();
     this.it = [];
-    this.pre.clear();
+    this.releaseImages();
+    this.albumKey = null;
+    this.loaded = false;
     const slot = $('cover-slot');
     if (slot) {
       slot.innerHTML = '';
@@ -230,3 +321,4 @@ class GalleryManager {
 
 W.GalleryManager = new GalleryManager();
 export default W.GalleryManager;
+

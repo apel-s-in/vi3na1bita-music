@@ -5,7 +5,7 @@ import vm from 'node:vm';
 const store = new Map();
 let blocked = false, count = 0;
 const listeners = new Map();
-const context = vm.createContext({ console, URL, Blob, DOMException, AbortController, setTimeout, clearTimeout,
+const context = vm.createContext({ console, URL, Blob, Headers, Response, DOMException, AbortController, setTimeout, clearTimeout,
   navigator: { onLine: true },
   localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => { if (blocked) throw new Error('quota'); store.set(key, value); } },
   CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } }
@@ -41,7 +41,11 @@ assert.throws(() => run(`setAudioSourcePolicy({mode:'auto'})`), /quota/); count+
 blocked = false;
 // Populate the real registry through an album config, not a fake candidate resolver.
 context.window.albumsIndex = [{ key: 'demo', title: 'Demo', github_base: 'https://github.test/', yandex_base: 'https://yandex.test/', archive_base: 'https://archive.test/', archive_flat: true, jsdelivr_repo: 'owner/repo', jsdelivr_commit: 'a'.repeat(40) }];
-context.fetch = async () => ({ ok: true, json: async () => ({ tracks: [{ uid: 'DEMO-01', title: 'Demo', audio: 'audio/01.mp3', audio_low: 'audio_low/01.mp3' }] }) });
+context.location = { href: 'https://example.org/' };
+context.StaticMediaCatalog = context.window.albumsIndex;
+vm.runInContext(load('scripts/core/static-media.js'), context);
+context.window.StaticMedia = context.StaticMedia;
+context.fetch = async () => new Response(JSON.stringify({ tracks: [{ uid: 'DEMO-01', title: 'Demo', audio: 'audio/01.mp3', audio_low: 'audio_low/01.mp3' }] }), { headers: { 'content-type': 'application/json' } });
 await run('ensurePopulated()');
 run(`setAudioSourcePolicy({mode:'auto'})`);
 equal(`getAudioCandidates('DEMO-01').map(item=>item.provider)`, order);
@@ -89,3 +93,4 @@ context.window.NetPolicy.isNetworkAllowed = () => false;
 await assert.rejects(run(`fetchAudioBlob('DEMO-01')`), /network_not_allowed/); count++;
 assert.equal(calls.length, 0); count++;
 console.log(`Audio sources: ${count} behavioral assertions passed`);
+

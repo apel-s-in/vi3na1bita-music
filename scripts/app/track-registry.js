@@ -2,7 +2,7 @@ import { getAudioSourceOrder } from '../core/audio-source-policy.js';
 
 const _tr=new Map(),_alb=new Map(),_cfg=new Map(),_albTr=new Map(),_pHlth=new Map();
 const toUrl=(b,r)=>{try{const cB=String(b).replace(/\/+$/,'')+'/';return/^https?:\/\//i.test(cB)&&r?new URL(String(r).replace(/^(\.\/|\/)+/,''),cB).toString():null;}catch{return null;}};
-const getSrcOrd = () => ['cloudru', 'yandex'];
+const getSrcOrd = () => window.StaticMedia.getOrder();
 const getJsDelivrBase = album => {
   const repo = String(album?.jsdelivr_repo || '').trim();
   const commit = String(album?.jsdelivr_commit || '').trim();
@@ -10,22 +10,14 @@ const getJsDelivrBase = album => {
     ? `https://cdn.jsdelivr.net/gh/${repo}@${commit}/`
     : '';
 };
-async function fetchFall(bases, path, timeoutMs = 8000) {
-  for (const source of getSrcOrd()) {
-    if (!bases[source]) continue;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const url = toUrl(bases[source], path);
-      const options = { cache: 'force-cache', signal: controller.signal };
-      const response = await (window.NetPolicy?.guardedFetch?.(url, options) || fetch(url, options));
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const json = await response.json();
-      if (!Array.isArray(json?.tracks)) throw new Error('invalid_album_config');
-      return { json, src: source, base: bases[source] };
-    } catch {} finally { clearTimeout(timer); }
-  }
-  return null;
+async function fetchFall(bases, path) {
+  try {
+    const response = await window.StaticMedia.fetchResponse(toUrl(bases.cloudru, path));
+    const json = await response.json();
+    if (!Array.isArray(json?.tracks)) throw new Error('invalid_album_config');
+    const src = window.StaticMedia.getLastSource()?.provider || 'cache';
+    return { json, src, base: bases.cloudru };
+  } catch { return null; }
 }
 export const getAudioCandidates = uid => {
   const track = _tr.get(String(uid || '').trim());
@@ -81,7 +73,7 @@ export const getStaticCandidates = (uid, prop = 'lyrics') => {
   const config = _cfg.get(track?.sourceAlbum);
   const path = prop === 'lyrics' ? track?.rel_lyrics : track?.rel_fulltext;
   if (!config?.bases || !path) return [];
-  return getSrcOrd().map(provider => ({ provider, url: toUrl(config.bases[provider], path) })).filter(item => item.url);
+  return window.StaticMedia.candidateRecords(toUrl(config.bases.cloudru, path));
 };
 export const getSmartUrlInfo = async (uid, prop = 'audio', q = 'lo') => {
   if (prop === 'audio') return getAudioCandidates(uid)[0] || null;
@@ -89,11 +81,8 @@ export const getSmartUrlInfo = async (uid, prop = 'audio', q = 'lo') => {
   const config = _cfg.get(track?.sourceAlbum);
   const path = prop === 'lyrics' ? track?.rel_lyrics : track?.rel_fulltext;
   if (!config?.bases || !path) return null;
-  for (const provider of getSrcOrd()) {
-    const url = toUrl(config.bases[provider], path);
-    if (url) return { url, provider };
-  }
-  return null;
+  const first = getStaticCandidates(uid, prop)[0];
+  return first ? { provider: first.provider, url: window.StaticMedia.primary(toUrl(config.bases.cloudru, path)) } : null;
 };
 export const registerTrack=(t,aM)=>{const u=String(t?.uid||'').trim();if(!u)return;_tr.set(u,{uid:u,title:t.title||'Трек',audio:t.audio||null,audio_low:t.audio_low||null,src:t.audio||null,size:t.size||0,size_low:t.size_low||0,lyrics:t.lyrics||null,fulltext:t.fulltext||null,sourceAlbum:t.sourceAlbum||null,album:aM?.title||null,rel_audio:t.rel_audio||null,rel_audio_low:t.rel_audio_low||null,rel_lyrics:t.rel_lyrics||null,rel_fulltext:t.rel_fulltext||null});if(t.sourceAlbum&&aM?.title)_alb.set(t.sourceAlbum,aM.title);};
 export const getTrackByUid=u=>_tr.get(String(u||'').trim())||null;
@@ -108,3 +97,4 @@ export const ensurePopulated=async()=>window.Utils.func.memoAsyncOnce('app:track
 export const resetSourceCache=()=>{_pHlth.clear();_tr.clear();_alb.clear();_cfg.clear();_albTr.clear();try{Object.keys(sessionStorage).filter(k=>k.startsWith('tr:cfg:')).forEach(k=>sessionStorage.removeItem(k));}catch{}};
 window.TrackRegistry={getStaticCandidates,getAudioCandidates,fetchAudioBlob,registerTrack,getTrackByUid,getAllUids,getAlbumTitle,ensurePopulated,getAlbumConfig,getTracksForAlbum,getSmartUrlInfo,resetSourceCache,hasTrackProfile,getTrackProfilePreview,getTrackProfile};
 export default window.TrackRegistry;
+

@@ -213,6 +213,7 @@ class AlbumsManager {
       album = { ...config, tracks: W.TrackRegistry?.getTracksForAlbum?.(key) || [] };
       this.cache.set(key, album);
     }
+    this._applyGalleryVisibility();
     await W.GalleryManager?.loadGallery?.(key);
     this.covers.set(key, (await W.GalleryManager?.getFirstCoverUrl?.(key)) || LOGO);
     this._renderCoverFallback();
@@ -225,7 +226,7 @@ class AlbumsManager {
   }
   _renderCoverFallback() {
     const coverSlot = $('cover-slot');
-    if (coverSlot && (W.GalleryManager?.getItemsCount?.() || 0) <= 0) {
+    if (this.galVis && coverSlot && (W.GalleryManager?.getItemsCount?.() || 0) <= 0) {
       coverSlot.innerHTML = `<img src="${LOGO}" alt="Cover">`;
     }
   }
@@ -297,3 +298,4 @@ class AlbumsManager {
 }
 W.AlbumsManager = new AlbumsManager();
 export default W.AlbumsManager;
+

@@ -8,7 +8,7 @@
       "archive_base": "https://archive.org/download/mezhdu-zlom-i-dobrom/",
       "archive_flat": true,
       "jsdelivr_repo": "apel-s-in/vi3na1bita-mezhdu-zlom-i-dobrom",
-      "jsdelivr_commit": "1fe7ac33af602f0aaafa8eaacfb87ccd411c5711",
+      "jsdelivr_commit": "60b98ddb12f65b8e99f404d14803fcaee8eb63af",
       "cloudru_base": "https://vi3na1bita.s3.cloud.ru/albums/mezhdu-zlom-i-dobrom/"
     },
     {
@@ -19,7 +19,7 @@
       "archive_base": "https://archive.org/download/golos-dushi/",
       "archive_flat": true,
       "jsdelivr_repo": "apel-s-in/vi3na1bita-golos-dushi",
-      "jsdelivr_commit": "c8b0b2b421b9713a3f792d71a2151fbb5c267dbd",
+      "jsdelivr_commit": "e5c5d627d896de5428d6221a364a498bf40f66e8",
       "cloudru_base": "https://vi3na1bita.s3.cloud.ru/albums/golos-dushi/"
     },
     {
@@ -30,7 +30,7 @@
       "archive_base": "https://archive.org/download/odnazhdy-v-skazke/",
       "archive_flat": true,
       "jsdelivr_repo": "apel-s-in/vi3na1bita-odnazhdy-v-skazke",
-      "jsdelivr_commit": "aedd1b291373a785edafbd9b96ee0154f307acaa",
+      "jsdelivr_commit": "c7c8e0a966a35cf8aaabe682639a3b8b8e05985f",
       "cloudru_base": "https://vi3na1bita.s3.cloud.ru/albums/odnazhdy-v-skazke/"
     },
     {
@@ -41,7 +41,7 @@
       "archive_base": "https://archive.org/download/ne-vse-ravno/",
       "archive_flat": true,
       "jsdelivr_repo": "apel-s-in/vi3na1bita-ne-vse-ravno",
-      "jsdelivr_commit": "a694714da01b726a1153f1b590101980570bf345",
+      "jsdelivr_commit": "c53aa0504f76100b3e934e1d0362bf11e8c1d709",
       "cloudru_base": "https://vi3na1bita.s3.cloud.ru/albums/ne-vse-ravno/"
     },
     {
@@ -52,7 +52,7 @@
       "archive_base": "https://archive.org/download/neizvestniy/",
       "archive_flat": true,
       "jsdelivr_repo": "apel-s-in/vi3na1bita-neizvestniy",
-      "jsdelivr_commit": "5bbef9b919a6bbf71e8792a2e1c7b9b2deffcb1a",
+      "jsdelivr_commit": "75bbad07916e651ffea21a4b7b438a7c41aa4aeb",
       "cloudru_base": "https://vi3na1bita.s3.cloud.ru/albums/neizvestniy/"
     },
     {
@@ -63,7 +63,7 @@
       "archive_base": "https://archive.org/download/v-ssore/",
       "archive_flat": true,
       "jsdelivr_repo": "apel-s-in/vi3na1bita-v-ssore",
-      "jsdelivr_commit": "02a9874e2ee19c36981b76c2150c97c5dbd7862d",
+      "jsdelivr_commit": "f034a2c91dda459e8ccb27d964c526c0fe5006e7",
       "cloudru_base": "https://vi3na1bita.s3.cloud.ru/albums/v-ssore/"
     },
     {
@@ -74,14 +74,14 @@
       "archive_base": "https://archive.org/download/byt-igrushkoy/",
       "archive_flat": true,
       "jsdelivr_repo": "apel-s-in/vi3na1bita-byt-igrushkoy",
-      "jsdelivr_commit": "f72a10e8cfb533028179909ace09bccea3038522",
+      "jsdelivr_commit": "5d7bf3344d6a021c233eb44248c48cc8b66e1a4e",
       "cloudru_base": "https://vi3na1bita.s3.cloud.ru/albums/byt-igrushkoy/"
     },
     {
       "key": "krevetochka",
       "config_revision": "tracks-01-02-v1",
       "jsdelivr_repo": "apel-s-in/krevetochka",
-      "jsdelivr_commit": "c0cec00b4f9f3b72be01afc98f5747c0dde53183",
+      "jsdelivr_commit": "51963f7791f9abb15c2b52d7ebe8e128e042e1da",
       "title": "КРЕВЕツTOCHKA",
       "yandex_base": "https://storage.yandexcloud.net/vi3na1bita/albums/krevetochka/",
       "github_base": "https://apel-s-in.github.io/krevetochka/",

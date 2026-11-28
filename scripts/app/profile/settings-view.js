@@ -1,4 +1,5 @@
 import { bindAudioSourcesSettingsSection } from './settings-sources-section.js';
+import { bindDataSourcesSettingsSection } from './settings-data-sources-section.js';
 import { renderDownloadSettingsSection, bindDownloadSettingsSection } from './settings-download-section.js';
 import { renderInterfaceSettingsSection, bindInterfaceSettingsSection } from './settings-interface-section.js';
 import { renderDataSettingsSection } from './settings-data-section.js';
@@ -21,7 +22,9 @@ export const renderProfileSettings = root => {
   bindInterfaceSettingsSection(root);
   bindDownloadSettingsSection(root);
   bindAudioSourcesSettingsSection(root);
+  bindDataSourcesSettingsSection(root);
   bindConsoleSettingsSection(root);
 };
 
 export default { renderProfileSettings };
+
