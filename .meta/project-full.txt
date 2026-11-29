@@ -23123,7 +23123,6 @@ export default { initNetPolicy, getPlatform, getNetPolicyState, getStatusText, d
 // FILE: /scripts/offline/offline-manager.js
 import { DownloadQueue } from './download-queue.js';
 import { p2pRecovery } from './p2p-recovery.js';
-import { shouldUseAudioCache } from '../core/audio-source-policy.js';
 import * as DB from './cache-db.js';
 import { markDeviceSettingsDirty } from '../analytics/sync-dirty-events.js';
 import { recordTransferActivity } from './transfer-activity.js';
@@ -23133,14 +23132,12 @@ class OfflineManager { constructor() { this.queue = new DownloadQueue(this); thi
     if (!(u = sUid(u))) return { source: 'none' };
     try {
       await DB.openDB();
-      if (!options.skipCache && shouldUseAudioCache()) {
-        for (const quality of ['lo', 'hi']) {
-          const blob = await DB.getAudioBlob(u, quality).catch(() => null);
-          if (blob?.size) {
-            this.touchMRU(u).catch(() => {});
-            recordTransferActivity({ uid: u, title: W.TrackRegistry?.getTrackByUid?.(u)?.title, action: 'playback', source: 'cache', status: 'success', bytes: blob.size, message: 'Файл выбран из IndexedDB' });
-            return { source: 'local', blob, quality, provider: 'cache' };
-          }
+      for (const quality of ['lo', 'hi']) {
+        const blob = await DB.getAudioBlob(u, quality).catch(() => null);
+        if (blob?.size) {
+          this.touchMRU(u).catch(() => {});
+          recordTransferActivity({ uid: u, title: W.TrackRegistry?.getTrackByUid?.(u)?.title, action: 'playback', source: 'cache', status: 'success', bytes: blob.size, message: 'Файл выбран из IndexedDB' });
+          return { source: 'local', blob, quality, provider: 'cache' };
         }
       }
     } catch (error) {
