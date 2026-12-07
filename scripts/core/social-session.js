@@ -8,6 +8,7 @@ let cachedSession = null;
 let cachedYandexId = '';
 let pendingSession = null;
 let pendingYandexId = '';
+let sessionGeneration = 0;
 let serverBackoffUntil = 0;
 let serverBackoffMs = 5000;
 let playbackCoordination = { known: false, required: false, reason: 'not_checked', activePeerCount: 0, remoteOwnerActive: false, checkedAt: 0, activeWindowMs: 0 };
@@ -60,6 +61,7 @@ const registerServerBackoff = response => {
   return delayMs;
 };
 export const invalidateSocialSession = ({ resetBackoff = false } = {}) => {
+  sessionGeneration++;
   cachedSession = null;
   cachedYandexId = '';
   pendingSession = null;
@@ -71,7 +73,18 @@ export const invalidateSocialSession = ({ resetBackoff = false } = {}) => {
     actionRequests.clear();
   }
 };
-export const getSocialSession = async ({ force = false } = {}) => {
+// Local gate only: no timer, probe request, or extra database operation.
+const assertServerAvailable = action => {
+  if (Date.now() >= serverBackoffUntil) return;
+  recordSuppressedCloudAttempt({ action, reason: 'server_backoff' });
+  const error = new Error('social_server_backoff_active');
+  error.status = 429;
+  error.action = action;
+  error.retryAt = serverBackoffUntil;
+  throw error;
+};
+
+export const getSocialSession = async ({ force = false, rejectedSession = '' } = {}) => {
   const auth = window.YandexAuth;
   const token = auth?.getToken?.();
   const profile = readProfile();
@@ -80,17 +93,19 @@ export const getSocialSession = async ({ force = false } = {}) => {
     invalidateSocialSession();
     throw new Error('yandex_oauth_required');
   }
-  if (cachedYandexId && cachedYandexId !== yandexId) {
+  if ((cachedYandexId && cachedYandexId !== yandexId) || (pendingYandexId && pendingYandexId !== yandexId)) {
     invalidateSocialSession();
   }
-  if (!force && cachedSession?.socialSession && cachedYandexId === yandexId && Number(cachedSession.expiresAt || 0) > Date.now() + 120000) {
+  if ((!force || (rejectedSession && cachedSession?.socialSession !== rejectedSession)) && cachedSession?.socialSession && cachedYandexId === yandexId && Number(cachedSession.expiresAt || 0) > Date.now() + 120000) {
     return cachedSession;
   }
   if (pendingSession && pendingYandexId === yandexId) {
     return pendingSession;
   }
+  assertServerAvailable('social_session_issue');
+  const generation = sessionGeneration;
   pendingYandexId = yandexId;
-  pendingSession = (async () => {
+  const issuing = (async () => {
     const { response, result } = await meteredJsonFetch(SIGNALING_URL, {
       action: 'social_session_issue',
       init: {
@@ -110,7 +125,7 @@ export const getSocialSession = async ({ force = false } = {}) => {
       throw error;
     }
     const currentYandexId = readProfile().yandexId;
-    if (!currentYandexId || currentYandexId !== yandexId) {
+    if (generation !== sessionGeneration || !currentYandexId || currentYandexId !== yandexId) {
       throw new Error('social_session_account_changed');
     }
     playbackCoordination = normalizePlaybackCoordination(result.playbackCoordination);
@@ -123,11 +138,14 @@ export const getSocialSession = async ({ force = false } = {}) => {
     }
     return result;
   })();
+  pendingSession = issuing;
   try {
-    return await pendingSession;
+    return await issuing;
   } finally {
-    pendingSession = null;
-    pendingYandexId = '';
+    if (pendingSession === issuing) {
+      pendingSession = null;
+      pendingYandexId = '';
+    }
   }
 };
 export const requestSocialAction = (action, data = {}, { retryAuth = true } = {}) => {
@@ -161,6 +179,7 @@ export const requestSocialAction = (action, data = {}, { retryAuth = true } = {}
     }
     const session = await getSocialSession();
     const request = async currentSession => {
+      if (!isRealtimeAction(cleanAction)) assertServerAvailable(cleanAction);
       const { response, result } = await meteredJsonFetch(SIGNALING_URL, {
         action: cleanAction,
         init: {
@@ -181,6 +200,7 @@ export const requestSocialAction = (action, data = {}, { retryAuth = true } = {}
         const error = new Error(result.error || result.reason || `http_${response.status}`);
         error.status = response.status;
         error.action = cleanAction;
+        error.retryAt = serverBackoffUntil;
         throw error;
       }
       return result;
@@ -189,7 +209,7 @@ export const requestSocialAction = (action, data = {}, { retryAuth = true } = {}
       return await request(session);
     } catch (error) {
       if (retryAuth && Number(error?.status) === 401) {
-        const renewed = await getSocialSession({ force: true });
+        const renewed = await getSocialSession({ force: true, rejectedSession: session.socialSession });
         return request(renewed);
       }
       throw error;
