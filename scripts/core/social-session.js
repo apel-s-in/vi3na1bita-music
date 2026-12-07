@@ -50,7 +50,7 @@ const readProfile = () => {
   const profile = active ? auth?.getProfile?.() || null : null;
   return { active: !!active, yandexId: safe(profile?.yandexId || profile?.id || ''), displayName: safe(profile?.displayName || profile?.realName || profile?.login || 'Слушатель'), avatar: safe(profile?.avatar || '') };
 };
-const registerServerBackoff = response => {
+export const registerServerBackoff = response => {
   if (response.status !== 429 && ![502, 503, 504].includes(response.status)) {
     return 0;
   }
@@ -74,7 +74,7 @@ export const invalidateSocialSession = ({ resetBackoff = false } = {}) => {
   }
 };
 // Local gate only: no timer, probe request, or extra database operation.
-const assertServerAvailable = action => {
+export const assertServerAvailable = action => {
   if (Date.now() >= serverBackoffUntil) return;
   recordSuppressedCloudAttempt({ action, reason: 'server_backoff' });
   const error = new Error('social_server_backoff_active');
