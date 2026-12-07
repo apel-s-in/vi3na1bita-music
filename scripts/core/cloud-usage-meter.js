@@ -30,7 +30,7 @@ function readState() {
     return {
       ...empty(),
       ...value,
-      events: value.events.filter(Boolean),
+      events: value.events.filter(Boolean).sort((a, b) => number(b.at) - number(a.at)),
       droppedEvents: number(value.droppedEvents),
       persistenceErrors: number(value.persistenceErrors)
     };
@@ -40,20 +40,14 @@ function readState() {
 }
 
 function pruneState(at = Date.now()) {
-  const cutoff = at - WINDOW_MS;
   const before = state.events.length;
-  const active = state.events
-    .filter(item => number(item?.at) >= cutoff)
-    .sort((left, right) => number(right.at) - number(left.at));
-  if (active.length > MAX_EVENTS) {
-    state.droppedEvents += active.length - MAX_EVENTS;
-    active.length = MAX_EVENTS;
+  state.events = state.events.filter(item => number(item?.at) >= at - WINDOW_MS);
+  if (state.events.length > MAX_EVENTS) {
+    state.droppedEvents += state.events.length - MAX_EVENTS;
+    state.events.length = MAX_EVENTS;
   }
-  state.events = active;
-  const changed = before !== active.length;
-  if (active.length) state.startedAt = Math.max(cutoff, number(active[active.length - 1].at));
-  else state.startedAt = at;
-  return changed;
+  state.startedAt = state.events.length ? Math.max(at - WINDOW_MS, state.events[state.events.length - 1].at) : at;
+  return before !== state.events.length;
 }
 
 function saveState() {
@@ -73,7 +67,7 @@ const scheduleSave = () => {
   saveTimer = setTimeout(() => {
     saveTimer = 0;
     saveState();
-  }, 1500);
+  }, 15000);
 };
 
 window.addEventListener('pagehide', () => {
@@ -118,22 +112,14 @@ const runtimeContext = () => {
   };
 };
 
-const captureInitiator = stack => {
-  const lines = safe(stack || new Error().stack).split('\n').map(line => line.trim());
-  const line = lines.find(item =>
-    /(?:scripts|src|Friends)\//.test(item) &&
-    !/cloud-usage-meter\.js/.test(item)
-  ) || '';
-  return line
-    .replace(/https?:\/\/[^/\s)]+/g, '')
-    .replace(/[?#][^\s)]*/g, '')
-    .slice(0, 220);
-};
+// No Error().stack allocation on every observed request.
+const captureInitiator = () => '';
 
 const keyOf = row => [
   safe(row.service),
   safe(row.operation),
   safe(row.action || row.host),
+  row.cached ? 'cache' : 'network',
   row.suppressed ? safe(row.suppressionReason) : ''
 ].join(':');
 
@@ -183,7 +169,7 @@ const aggregateEvents = events => {
     row.requestBytes += number(item.requestBytes);
     row.responseBytes += number(item.responseBytes);
     row.durationMs += number(item.durationMs);
-    const unknownResourceStatus = item.source === 'resource_timing' && item.unknownBytes === true && number(item.status) === 0;
+    const unknownResourceStatus = item.source === 'resource_timing' && number(item.status) === 0;
     row.errors += !item.suppressed && !unknownResourceStatus && (number(item.status) >= 400 || number(item.status) === 0) ? 1 : 0;
     row.cacheHits += item.cached ? 1 : 0;
     row.cached = row.cached || item.cached === true;
@@ -235,7 +221,7 @@ const burstCount = (timestamps, windowMs) => {
 };
 
 const buildDiagnostics = events => {
-  const paid = events.filter(item => !item.suppressed);
+  const paid = events.filter(item => !item.suppressed && !item.cached);
   const byAction = new Map();
   paid.forEach(item => {
     const key = `${item.service}:${item.action || item.operation}`;
@@ -263,7 +249,7 @@ const buildDiagnostics = events => {
       maxBurst10s: burstCount(ordered.map(item => item.at), 10000),
       averageQueryCount: queryCounts.length ? Math.round(queryCounts.reduce((sum, value) => sum + value, 0) / queryCounts.length * 100) / 100 : 0,
       maxQueryCount: queryCounts.length ? Math.max(...queryCounts) : 0,
-      errors: ordered.filter(item => !(item.source === 'resource_timing' && item.unknownBytes === true && item.status === 0) && (item.status >= 400 || item.status === 0)).length,
+      errors: ordered.filter(item => !(item.source === 'resource_timing' && item.status === 0) && (item.status >= 400 || item.status === 0)).length,
       hiddenCalls: ordered.filter(item => item.context?.visibility === 'hidden').length,
       quietCalls: ordered.filter(item => item.context?.quiet).length
     };
@@ -275,17 +261,18 @@ const buildDiagnostics = events => {
     if (item.maxBurst10s >= 4) findings.push({ severity: item.maxBurst10s >= 8 ? 'high' : 'medium', code: 'request_burst', action: item.key, message: `До ${item.maxBurst10s} запросов за 10 секунд`, value: item.maxBurst10s });
     if (item.averageQueryCount >= 15) findings.push({ severity: item.averageQueryCount >= 30 ? 'high' : 'medium', code: 'high_ydb_query_fanout', action: item.key, message: `Среднее число YDB query на вызов: ${item.averageQueryCount}`, value: item.averageQueryCount });
     if (item.errors > 0) findings.push({ severity: 'high', code: 'request_errors', action: item.key, message: `Ошибок: ${item.errors}`, value: item.errors });
-    if (item.quietCalls > 0) findings.push({ severity: 'medium', code: 'paid_request_in_quiet_mode', action: item.key, message: `Платных запросов в quiet mode: ${item.quietCalls}`, value: item.quietCalls });
+    if (item.quietCalls > 0) findings.push({ severity: 'medium', code: 'paid_request_in_quiet_mode', action: item.key, message: `Наблюдаемых запросов в quiet mode: ${item.quietCalls}`, value: item.quietCalls });
     if (item.hiddenCalls > 0 && !/listen_session_heartbeat/.test(item.key)) findings.push({ severity: 'medium', code: 'background_request', action: item.key, message: `Запросов при скрытом документе: ${item.hiddenCalls}`, value: item.hiddenCalls });
   });
 
-  const metadataCalls = paid.filter(item => item.serverUsagePresent).length;
+  const functions = paid.filter(item => item.service === 'cloud_functions');
+  const metadataCalls = functions.filter(item => item.serverUsagePresent).length;
   return {
     actionPatterns,
     findings: findings.slice(0, 100),
     peakBurst10s: burstCount(paid.map(item => item.at), 10000),
     metadataCalls,
-    metadataCoveragePct: paid.length ? Math.round(metadataCalls / paid.length * 10000) / 100 : 0,
+    metadataCoveragePct: functions.length ? Math.round(metadataCalls / functions.length * 10000) / 100 : 0,
     maxInFlight,
     suppressedAttempts: events.filter(item => item.suppressed).length,
     droppedEvents: state.droppedEvents,
@@ -294,14 +281,14 @@ const buildDiagnostics = events => {
   };
 };
 
-export const recordCloudUsage = row => {
+const recordUsageUnsafe = row => {
   pruneState();
   const rawServerUsage = row?.serverUsage;
   const item = {
-    service: safe(row?.service || 'unknown'),
+    service: safe(row?.service || 'unknown').slice(0, 48),
     operation: safe(row?.operation || 'request'),
-    action: safe(row?.action),
-    host: safe(row?.host),
+    action: /^[a-zA-Z0-9_:-]{0,100}$/.test(safe(row?.action)) ? safe(row?.action) : 'redacted',
+    host: safe(row?.host).split(/[/?#]/)[0].slice(0, 180),
     correlationKey: safe(row?.correlationKey).slice(0, 80),
     resourceKey: safe(row?.resourceKey).slice(0, 64),
     source: safe(row?.source || 'page'),
@@ -352,6 +339,10 @@ export const recordCloudUsage = row => {
   scheduleSave();
   window.dispatchEvent(new CustomEvent('cloud-usage:updated'));
   return item;
+};
+
+export const recordCloudUsage = row => {
+  try { return recordUsageUnsafe(row); } catch { return null; }
 };
 
 export const recordSuppressedCloudAttempt = ({ action = '', reason = 'client_guard', service = 'cloud_functions', initiator = '' } = {}) =>
@@ -444,19 +435,25 @@ export const recordYandexStorageResponse = ({ url, method = 'GET', response, res
   });
 };
 
+// These inherited rates are a scenario, NOT verified current tariffs or an invoice.
+const defaultRates = { functionMillion: 18.97, storageGet10000: 0.46,
+  storageWrite1000: 0.5692, storageEgressGiB: 1.67994, functionEgressGiB: 1.42 };
+const rates = () => ({ ...defaultRates, ...(window.APP_CONFIG?.CLOUD_USAGE_RATES || {}) });
 const operationCost = row => {
-  if (row.suppressed) return 0;
-  if (row.service === 'cloud_functions' && row.operation === 'invoke') return row.calls * 18.97 / 1000000;
-  if (row.service === 'object_storage' && ['GET', 'HEAD', 'OPTIONS'].includes(row.operation)) return row.calls * 0.46 / 10000;
-  if (row.service === 'object_storage' && ['PUT', 'POST', 'PATCH', 'LIST'].includes(row.operation)) return row.calls * 0.5692 / 1000;
+  if (row.suppressed || row.cached) return 0;
+  const rate = rates();
+  if (row.service === 'cloud_functions' && row.operation === 'invoke') return row.calls * number(rate.functionMillion) / 1e6;
+  if (['object_storage', 'object_storage_media'].includes(row.service)) {
+    if (['GET', 'HEAD', 'OPTIONS', 'RANGE'].includes(row.operation)) return row.calls * number(rate.storageGet10000) / 1e4;
+    if (['PUT', 'POST', 'PATCH', 'LIST'].includes(row.operation)) return row.calls * number(rate.storageWrite1000) / 1e3;
+  }
   return 0;
 };
-
 const egressCost = rows => rows.reduce((sum, row) => {
-  if (row.cached || row.operation === 'CACHE_HIT' || row.action === 'YANDEX_CACHE_HIT') return sum;
-  const gigabytes = number(row.responseBytes) / (1024 ** 3);
-  if (row.service === 'object_storage') return sum + gigabytes * 1.67994;
-  if (row.service === 'cloud_functions') return sum + gigabytes * 1.42;
+  if (row.cached || row.suppressed) return sum;
+  const rate = rates(), gib = number(row.responseBytes) / 1024 ** 3;
+  if (['object_storage', 'object_storage_media'].includes(row.service)) return sum + gib * number(rate.storageEgressGiB);
+  if (row.service === 'cloud_functions') return sum + gib * number(rate.functionEgressGiB);
   return sum;
 }, 0);
 
@@ -468,11 +465,14 @@ export const getCloudUsageSnapshot = () => {
   const rows = allRows.filter(row => !row.suppressed);
   const suppressedRows = allRows.filter(row => row.suppressed);
   const directCost = rows.reduce((sum, row) => sum + operationCost(row), 0);
-  const internalInvocationCost = rows.reduce((sum, row) => sum + number(row.internalWebPushCalls), 0) * 18.97 / 1000000;
+  const internalInvocationCost = rows.reduce((sum, row) => sum + number(row.internalWebPushCalls), 0) * number(rates().functionMillion) / 1e6;
   const observedCost = directCost + internalInvocationCost + egressCost(rows);
   const observedFromAt = events.length ? Math.max(Date.now() - WINDOW_MS, events[events.length - 1].at) : Date.now();
   return {
     version: VERSION,
+    costModel: { kind: 'partial_scenario_not_invoice', users: 10000, verified: false,
+      rates: rates(), rateOrigin: 'legacy_unverified_or_APP_CONFIG_override',
+      excludes: ['YDB RU', 'function compute/memory/billing rounding', 'logging', 'storage capacity', 'Cloud.ru tariffs', 'unobserved server traffic', 'free tiers and discounts', 'unseen worker/P2P traffic'] },
     windowMs: WINDOW_MS,
     observedFromAt,
     observedUntilAt: Date.now(),
@@ -484,7 +484,7 @@ export const getCloudUsageSnapshot = () => {
       calls: rows.reduce((sum, row) => sum + row.calls, 0),
       networkCalls: rows.reduce((sum, row) => sum + (row.cached ? 0 : row.calls), 0),
       cacheHits: rows.reduce((sum, row) => sum + row.cacheHits, 0),
-      unknownMediaOperations: events.filter(item => item.service === 'object_storage_media' && item.unknownBytes === true).length,
+      unknownMediaOperations: events.filter(item => item.unknownBytes === true).length,
       suppressedAttempts: suppressedRows.reduce((sum, row) => sum + row.calls, 0),
       errors: rows.reduce((sum, row) => sum + row.errors, 0),
       requestBytes: rows.reduce((sum, row) => sum + row.requestBytes, 0),
@@ -504,7 +504,8 @@ export const getCloudUsageSnapshot = () => {
       serverDurationMs: rows.reduce((sum, row) => sum + row.serverDurationMs, 0),
       serverUsageCalls: rows.reduce((sum, row) => sum + row.serverUsageCalls, 0),
       observedCostRub: observedCost,
-      projected1000Rub: observedCost * 1000
+      projected10000Rub: observedCost * 10000,
+      unpricedCalls: rows.filter(row => !row.cached && !['cloud_functions', 'object_storage', 'object_storage_media'].includes(row.service)).reduce((n, row) => n + row.calls, 0)
     },
     diagnostics: buildDiagnostics(events),
     unknown: [
@@ -513,7 +514,9 @@ export const getCloudUsageSnapshot = () => {
       'cold starts и округление Cloud Functions',
       'Cloud Logging bytes',
       'официальная стоимость Disk API: счётчики Backup Proxy показывают операции, но не заменяют биллинг',
-      'частичный Howler GET/Range traffic без доступного Resource Timing'
+      'Resource Timing не доказывает отсутствие оплаты; нулевые размеры при CORS — неизвестность, не бесплатный трафик',
+      'Проекция 10 000 повторяет это же окно поведения, не прогноз за сутки или месяц',
+      'Общие расходы аккаунта не равны сумме наблюдений устройств; фоновые worker/P2P запросы могут быть невидимы'
     ]
   };
 };
@@ -560,7 +563,7 @@ export const buildCloudUsageReport = async () => {
   const activity = window.AppActivity?.getState?.() || {};
   const backupScheduler = window.BackupSyncEngine?.getSchedulerState?.() || null;
   return {
-    schema: 'vi3-cloud-usage-report-v2',
+    schema: 'vi3-cloud-usage-report-v3',
     privacy: {
       requestBodiesIncluded: false,
       responseBodiesIncluded: false,
@@ -657,45 +660,41 @@ export const resetCloudUsage = () => {
 let mediaObserver = null;
 const seenMediaEntries = new Set();
 
+const classifyHost = host => {
+  const is = domain => host === domain || host.endsWith('.' + domain);
+  if (is('functions.yandexcloud.net')) return 'cloud_functions';
+  if (is('storage.yandexcloud.net') || is('website.yandexcloud.net')) return 'object_storage';
+  if (is('cloud.ru')) return 'cloudru';
+  if (is('archive.org')) return 'archive';
+  if (is('jsdelivr.net')) return 'jsdelivr';
+  if (is('githubusercontent.com') || is('github.io') || is('github.com')) return 'github';
+  if (is('yandex.net') || is('disk.yandex.ru') || is('cloud-api.yandex.net')) return 'yandex_disk';
+  return '';
+};
 const observeMediaEntry = async entry => {
   let url;
-  try {
-    url = new URL(entry.name, location.href);
-  } catch {
-    return;
-  }
-  if (!/\.(mp3|ogg|m4a|aac|flac)(?:$|[?#])/i.test(url.href)) return;
-  if (!url.hostname.endsWith('storage.yandexcloud.net')) return;
-
-  const key = await resourceKey(url.href).catch(() => '');
-  const entryKey = `${key}:${Math.round(entry.startTime * 10)}:${Math.round(entry.duration * 10)}`;
-  if (!key || seenMediaEntries.has(entryKey)) return;
-  seenMediaEntries.add(entryKey);
-  if (seenMediaEntries.size > 1000) seenMediaEntries.clear();
-
-  const transferSize = Math.floor(number(entry.transferSize));
-  const encodedBodySize = Math.floor(number(entry.encodedBodySize));
-  const decodedBodySize = Math.floor(number(entry.decodedBodySize));
-  const responseStatus = Math.floor(number(entry.responseStatus));
-  const unknownBytes = transferSize === 0 && encodedBodySize === 0 && decodedBodySize === 0;
-  const rangeRequest = responseStatus === 206;
-
-  recordCloudUsage({
-    service: 'object_storage_media',
-    operation: rangeRequest ? 'RANGE' : 'GET',
-    action: 'HOWLER_MEDIA',
-    host: url.host,
-    resourceKey: key,
-    status: responseStatus,
-    responseBytes: transferSize || encodedBodySize,
-    transferSize,
-    encodedBodySize,
-    decodedBodySize,
-    unknownBytes,
-    rangeRequest,
-    durationMs: number(entry.duration),
-    estimated: true,
-    source: 'resource_timing'
+  try { url = new URL(entry.name, location.href); } catch { return; }
+  const service = classifyHost(url.hostname);
+  if (!service || service === 'cloud_functions') return; // meteredJsonFetch is authoritative
+  // SW messages are authoritative for cache/network; page RT cannot expose its subrequests.
+  if (number(entry.workerStart) > 0) return;
+  const media = /\.(mp3|ogg|m4a|aac|flac)(?:$|[?#])/i.test(url.href);
+  // Existing explicit wrappers own fetch/XHR storage requests; observe passive media/static only.
+  if (service === 'object_storage' && ['fetch', 'xmlhttprequest'].includes(entry.initiatorType)) return;
+  const key = `${service}:${number(entry.startTime)}:${number(entry.duration)}:${number(entry.transferSize)}`;
+  if (seenMediaEntries.has(key)) return;
+  seenMediaEntries.add(key);
+  if (seenMediaEntries.size > 1024) seenMediaEntries.delete(seenMediaEntries.values().next().value);
+  const transfer = number(entry.transferSize), encoded = number(entry.encodedBodySize);
+  const cached = transfer === 0 && encoded > 0;
+  recordCloudUsage({ service: service === 'object_storage' && media ? 'object_storage_media' : service,
+    operation: cached ? 'CACHE_HIT' : Number(entry.responseStatus) === 206 ? 'RANGE' : 'GET',
+    action: media ? 'MEDIA' : 'RESOURCE', host: url.host,
+    status: number(entry.responseStatus), cached,
+    responseBytes: cached ? 0 : encoded || transfer,
+    transferSize: transfer, encodedBodySize: encoded,
+    unknownBytes: !transfer && !encoded, rangeRequest: Number(entry.responseStatus) === 206,
+    durationMs: number(entry.duration), estimated: true, source: 'resource_timing'
   });
 };
 
@@ -722,7 +721,7 @@ export const initCloudNetworkObserver = () => {
     const data = event.data || {};
     if (!['YANDEX_CACHE_HIT', 'YANDEX_NETWORK_FETCH'].includes(data.type)) return;
     recordCloudUsage({
-      service: 'object_storage',
+      service: classifyHost(safe(data.host)) || 'unclassified',
       operation: data.type === 'YANDEX_CACHE_HIT' ? 'CACHE_HIT' : safe(data.method || 'GET').toUpperCase(),
       action: data.type,
       host: safe(data.host),
