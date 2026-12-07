@@ -1628,7 +1628,7 @@ jobs:
 <link rel="stylesheet" href="styles/base.css"><link rel="stylesheet" href="styles/ui-core.css"><link rel="stylesheet" href="styles/main.css">
 <link rel="stylesheet" href="styles/album-carousel.css"><link rel="stylesheet" href="styles/player.css"><link rel="stylesheet" href="styles/showcase.css"><link rel="stylesheet" href="styles/offline.css">
 <link rel="stylesheet" href="styles/profile.css"><link rel="stylesheet" href="styles/shards.css"><link rel="stylesheet" href="styles/games.css">
-<link rel="stylesheet" href="https://vi3na1bita.website.yandexcloud.net/Friends/styles.css?v=9.4.6">
+<link rel="stylesheet" href="https://vi3na1bita.website.yandexcloud.net/Friends/styles.css?v=9.4.7">
 <link rel="preconnect" href="https://vi3na1bita.s3.cloud.ru" crossorigin><link rel="preconnect" href="https://storage.yandexcloud.net" crossorigin><link rel="preconnect" href="https://apel-s-in.github.io" crossorigin>
 <link rel="dns-prefetch" href="https://storage.yandexcloud.net"><link rel="dns-prefetch" href="https://apel-s-in.github.io">
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net"><link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
@@ -1718,7 +1718,7 @@ jobs:
   </div>
 </template>
 <script>
-  const VERSION = String(window.APP_CONFIG?.APP_VERSION || '9.4.6'), BUILD_DATE = String(window.APP_CONFIG?.BUILD_DATE || '2026-11-29');
+  const VERSION = String(window.APP_CONFIG?.APP_VERSION || '9.4.7'), BUILD_DATE = String(window.APP_CONFIG?.BUILD_DATE || '2026-12-07');
   window.VERSION = VERSION; window.BUILD_DATE = BUILD_DATE;
   console.log(`🎵 Витрина Разбита v${VERSION} (${BUILD_DATE})`);
 </script>
@@ -1731,9 +1731,9 @@ jobs:
 //=================================================
 // FILE: /service-worker.js
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
-const SW_VERSION = '9.4.6';
+const SW_VERSION = '9.4.7';
 const SW_CACHE_REVISION = 'p2p-recovery-2';
-const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
+const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 let isAirplaneMode = false;
 
 const CORE_ASSETS = ['./scripts/offline/transfer-activity.js','./scripts/offline/download-queue.js','./scripts/offline/p2p-config.js','./scripts/offline/p2p-catalog.js','./scripts/offline/p2p-transfer.js','./scripts/offline/p2p-recovery.js','./scripts/offline/yandex-disk-source.js','./','./index.html','./oauth-callback.html','./manifest.json','./albums.json','./audio/silence.mp3','./data/lyrics-index-v1.json','./data/track-profiles-index.json','./styles/base.css','./styles/ui-core.css','./styles/main.css','./styles/album-carousel.css','./styles/player.css','./styles/showcase.css','./styles/offline.css','./styles/profile.css','./styles/shards.css','./styles/games.css','./img/logo.png','./icons/ui-sprite.svg','./icons/favicon-32.png','./icons/favicon-16.png','./icons/apple-touch-icon.png','./scripts/vendor/howler.min.js','./scripts/core/bootstrap.js','./scripts/core/config.js','./scripts/core/utils.js','./scripts/core/static-media-catalog.js','./scripts/core/static-media.js','./scripts/core/audio-source-policy.js','./scripts/core/app-activity.js','./scripts/core/cloud-usage-meter.js','./scripts/core/favorites-manager.js','./scripts/core/device-identity.js','./scripts/core/device-context.js','./scripts/core/device-profile.js','./scripts/core/device-linking.js','./scripts/core/yandex-auth.js','./scripts/core/social-session.js','./scripts/core/timezone-policy.js','./scripts/core/yandex-backup-v7.js','./src/PlayerCore.js','./src/player-core/media-session.js','./src/player-core/ios-audio-keeper.js'];
@@ -10437,7 +10437,7 @@ import { getSocialServerBackoffState, getSocialSession, invalidateSocialSession 
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.4.6';
+const FRIENDS_BUILD = '9.4.7';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}`;
 let _socialSessionRetryAt = 0;
@@ -11696,7 +11696,7 @@ export default W.GalleryManager;
 import { requestSocialAction } from '../../core/social-session.js';
 import { getConfirmedListeningStats } from '../../analytics/confirmed-listening-stats.js';
 import { getLoyaltyState } from '../../analytics/loyalty-state.js';
-import { getEmbeddedFriendsRpcMethod } from 'https://vi3na1bita.website.yandexcloud.net/Friends/embedded-rpc-contract.js?v=9.4.6';
+import { getEmbeddedFriendsRpcMethod } from 'https://vi3na1bita.website.yandexcloud.net/Friends/embedded-rpc-contract.js?v=9.4.7';
 const W = window;
 const safe = v => String(v == null ? '' : v).trim();
 const n = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -12865,7 +12865,7 @@ export const bindProfileAccount = ({ container: c, profile, metaDB, onProfileCha
   if (avatarBtn) avatarBtn.onclick = async () => {
     const { shardWallet } = await import('../shards/wallet-service.js');
     let wallet = shardWallet.getSnapshot();
-    if (shardWallet.isAuthorized() && !wallet.available) {
+    if (shardWallet.isAuthorized()) {
       wallet = await shardWallet.refresh().catch(() => wallet);
     }
     const purchased = wallet.purchasedAvatars || [];
@@ -12874,6 +12874,11 @@ export const bindProfileAccount = ({ container: c, profile, metaDB, onProfileCha
     return window.Utils?.profileModals?.avatarPicker?.({
     title: 'Аватар профиля', items: [...new Set(items)],
     onPick: async (v, m) => {
+      const paidItem = shardWallet.getCatalog().find(item => item.avatar === v);
+      if (paidItem && !shardWallet.getSnapshot().purchasedAvatarIds.includes(paidItem.id)) {
+        window.NotificationSystem?.error?.('Этот аватар больше не доступен в кошельке.');
+        m?.remove?.(); return;
+      }
       const isReset = v === '🔄'; profile.avatar = isReset ? '😎' : v; profile.updatedAt = Date.now(); profile.createdAt ||= profile.updatedAt; avatarBtn.textContent = profile.avatar;
       await metaDB?.setGlobal?.('user_profile', profile).catch(() => {});
       try { window.eventLogger?.log?.('PROFILE_UPDATED', null, { field: 'avatar', reset: isReset, value: profile.avatar }); } catch {}
@@ -14146,6 +14151,20 @@ export const loadProfileModel = async () => {
     achievements = achievementsRow?.value || {};
     profile = profileRow?.value || profile;
   } catch {}
+
+  // A refunded avatar must not reappear after profile restore or on another device.
+  try {
+    const { shardWallet } = await import('../shards/wallet-service.js');
+    if (shardWallet.isAuthorized()) {
+      const wallet = await shardWallet.refresh();
+      const revoked = wallet.purchases.filter(item => item.refundedAt && !wallet.purchasedAvatarIds.includes(item.itemId));
+      const catalog = shardWallet.getCatalog();
+      if (revoked.some(item => catalog.find(row => row.id === item.itemId)?.avatar === profile.avatar)) {
+        profile = { ...profile, avatar: '😎', updatedAt: Date.now() };
+        await metaDB?.setGlobal?.('user_profile', profile);
+      }
+    }
+  } catch { /* Offline profile remains usable; ownership is rechecked when the wallet reconnects. */ }
 
   const statsVm = resolveListeningStatsViewModel(all);
   const loyalty = getLoyaltyState();
@@ -15708,9 +15727,62 @@ export default {
 // FILE: /scripts/app/shards/view.js
 import { shardWallet } from './wallet-service.js';
 
-const esc = value =>
-  window.Utils?.escapeHtml?.(String(value || '')) ||
-  String(value || '');
+const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[char]));
+const money = value => Number(value || 0).toLocaleString('ru-RU');
+const date = value => new Date(Number(value)).toLocaleString('ru-RU');
+const errorText = error => ({
+  wallet_insufficient_shards: 'Недостаточно доступных осколков.',
+  wallet_quote_expired: 'Предложение обновилось. Обновите кошелёк и подтвердите актуальную цену.',
+  wallet_quote_invalid: 'Предложение недействительно. Обновите кошелёк.',
+  wallet_confirmation_required: 'Обновите приложение и подтвердите покупку.',
+  wallet_refund_expired: 'Час для возврата уже истёк.',
+  wallet_purchase_not_found: 'Нет подтверждённой покупки для возврата.',
+  wallet_operation_pending: 'Дождитесь завершения текущей операции.',
+  wallet_account_changed: 'Аккаунт изменился. Откройте кошелёк заново.'
+}[error?.message] || 'Операция не подтверждена. Проверьте связь и обновите кошелёк перед повтором.');
+
+// Focus starts on cancel; opening/closing the dialog never makes a purchase.
+const confirmOperation = ({ title, textHtml, confirmText }) => new Promise(resolve => {
+  if (!window.Modals?.open) return resolve(false);
+  let settled = false;
+  const finish = value => { if (!settled) { settled = true; resolve(value); } };
+  const modal = window.Modals.open({ title, maxWidth: 420, onClose: () => finish(false),
+    bodyHtml: `<div class="modal-confirm-text">${textHtml}</div><div class="om-actions">
+      <button type="button" class="modal-action-btn modal-confirm-btn" data-wallet-cancel>Отмена</button>
+      <button type="button" class="modal-action-btn online modal-confirm-btn" data-wallet-confirm>${esc(confirmText)}</button></div>` });
+  modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('aria-label', title);
+  modal.addEventListener('click', event => {
+    if (event.target.closest('[data-wallet-cancel]')) { finish(false); modal.remove(); }
+    if (event.target.closest('[data-wallet-confirm]')) { finish(true); modal.remove(); }
+  });
+  modal.addEventListener('keydown', event => {
+    if (event.key !== 'Tab') return;
+    const buttons = [...modal.querySelectorAll('button:not(:disabled)')];
+    const first = buttons[0], last = buttons[buttons.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  });
+  modal.querySelector('[data-wallet-cancel]')?.focus();
+});
+
+const renderHistory = wallet => {
+  const catalog = new Map(shardWallet.getCatalog().map(item => [item.id, item]));
+  const labels = { grant: 'Бонус за регистрацию', achievement_grant: 'Награда за достижение',
+    loyalty_grant: 'Бонус преданности', avatar_purchase: 'Покупка аватара', avatar_refund: 'Возврат аватара',
+    stake: 'Осколки заблокированы для игры', refund: 'Блокировка ставки снята', payout: 'Расчёт игровой ставки' };
+  return (wallet.history || []).slice(0, 300).map(entry => {
+    const item = catalog.get(entry.matchId);
+    const positive = ['grant', 'achievement_grant', 'loyalty_grant', 'avatar_refund'].includes(entry.kind);
+    const delta = entry.delta ?? (positive ? entry.amount : entry.kind === 'avatar_purchase' ? -entry.amount : null);
+    const amount = delta == null ? `${money(entry.amount)} ♦ · ${entry.kind === 'payout' ? 'расчёт' : 'резерв'}` : `${delta > 0 ? '+' : ''}${money(delta)} ♦`;
+    return `<li class="shards-history-row"><div><b>${esc(labels[entry.kind] || 'Операция кошелька')}${item ? ` · ${esc(item.title)}` : ''}</b>
+      <small><time datetime="${new Date(Number(entry.at) || 0).toISOString()}">${esc(date(entry.at))}</time></small>
+      <small class="shards-operation-id">${esc(entry.id)}</small></div><strong>${esc(amount)}</strong></li>`;
+  }).join('') || '<li class="shards-note">Сохранённых операций пока нет.</li>';
+};
 
 const serverRewardMap = () =>
   new Map(
@@ -15829,6 +15901,7 @@ export const loadShardsView = async ctx => {
     </div>
   `;
 
+  let busy = false;
   const render = () => {
     const wallet = shardWallet.getSnapshot();
     const owned = new Set(wallet.purchasedAvatarIds || []);
@@ -15844,6 +15917,7 @@ export const loadShardsView = async ctx => {
               Доступно: ${Number(wallet.spendable || 0)}
               · Заблокировано: ${Number(wallet.locked || 0)}
             </span>
+            <span>Начислено: ${money(wallet.earned)} · Потрачено с учётом возвратов: ${money(wallet.spent)}</span>
           </div>
         </div>
 
@@ -15862,6 +15936,7 @@ export const loadShardsView = async ctx => {
         </h2>
 
         <div class="shards-shop">
+          ${shardWallet.getCatalog().length ? '' : '<div class="shards-note">Каталог не загрузился. Нажмите «Обновить кошелёк».</div>'}
           ${shardWallet.getCatalog().map(item => `
             <button
               class="shards-product ${owned.has(item.id) ? 'is-owned' : ''}"
@@ -15879,6 +15954,17 @@ export const loadShardsView = async ctx => {
           `).join('')}
         </div>
 
+        <div class="shards-note">Покупка спишет осколки только после подтверждения. Новый аватар можно вернуть в течение часа с момента покупки.</div>
+        ${(wallet.purchases || []).filter(purchase => !purchase.refundedAt && owned.has(purchase.itemId)).map(purchase => {
+          const item = shardWallet.getCatalog().find(row => row.id === purchase.itemId);
+          return `<div class="shards-refund-row"><span>${esc(item?.avatar || '')} ${esc(item?.title || purchase.itemId)}<small>Возврат до ${esc(date(purchase.refundableUntil))}</small></span>
+            <button type="button" class="modal-action-btn" data-shard-refund="${esc(purchase.purchaseId)}" ${Date.now() >= purchase.refundableUntil ? 'disabled' : ''}>Вернуть ${money(purchase.amount)} ♦</button></div>`;
+        }).join('')}
+        <div class="shards-history-heading"><h2 class="shards-section-title">История операций</h2>
+          <button type="button" class="modal-action-btn" data-wallet-refresh>Обновить кошелёк</button></div>
+        <p class="shards-note">Последние 300 сохранённых операций. Покупки до обновления не содержат даты и суммы: их подробности и срок возврата восстановить нельзя.</p>
+        <ol class="shards-history" aria-label="История операций">${renderHistory(wallet)}</ol>
+
         <h2 class="shards-section-title">
           Ближайшие достижения
         </h2>
@@ -15889,44 +15975,43 @@ export const loadShardsView = async ctx => {
       </section>
     `;
 
-    root.querySelectorAll('[data-shard-item]')
-      .forEach(button => {
-        button.addEventListener('click', async () => {
-          const item = shardWallet.getCatalog().find(
-            row => row.id === button.dataset.shardItem
-          );
-
-          if (!item || owned.has(item.id)) return;
-
-          const current = shardWallet.getSnapshot();
-          if (Number(current.spendable || 0) < Number(item.price || 0)) {
-            openInsufficientModal(item, current);
-            return;
-          }
-
-          button.disabled = true;
-
-          try {
-            await shardWallet.purchaseAvatar(item.id);
-            window.NotificationSystem?.success?.(
-              `${item.avatar} Аватар куплен`
-            );
-            render();
-          } catch (error) {
-            window.NotificationSystem?.error?.(
-              `Покупка не выполнена: ${error?.message || 'ошибка'}`
-            );
-            button.disabled = false;
-          }
-        });
-      });
+    const run = async operation => {
+      if (busy) return;
+      busy = true;
+      root.querySelectorAll('button').forEach(button => { button.disabled = true; });
+      try { await operation(); }
+      catch (error) { window.NotificationSystem?.error?.(errorText(error)); }
+      finally { busy = false; if (root.querySelector('.shards-view')) render(); }
+    };
+    root.querySelector('[data-wallet-refresh]')?.addEventListener('click', () => run(() => shardWallet.refresh({ force: true })));
+    root.querySelectorAll('[data-shard-item]').forEach(button => {
+      button.addEventListener('click', () => run(async () => {
+        const item = shardWallet.getCatalog().find(row => row.id === button.dataset.shardItem);
+        if (!item || shardWallet.getSnapshot().purchasedAvatarIds.includes(item.id)) return;
+        const current = shardWallet.getSnapshot();
+        if (Number(current.spendable) < Number(item.price)) return openInsufficientModal(item, current);
+        if (!await confirmOperation({ title: 'Купить аватар?', confirmText: `Купить за ${money(item.price)} ♦`,
+          textHtml: `<p>${esc(item.avatar)} <b>${esc(item.title)}</b></p><p>Будет списано <b>${money(item.price)} ♦</b>.<br>Доступно сейчас: ${money(current.spendable)} ♦.<br>После покупки: ${money(current.spendable - item.price)} ♦.</p><p>Вернуть аватар и всю списанную сумму можно в течение часа. При возврате аватар станет недоступен.</p>` })) return;
+        const result = await shardWallet.purchaseAvatar(item, { confirmed: true });
+        if (result.refunded) window.NotificationSystem?.info?.('Эта покупка уже возвращена. Осколки не списаны.');
+        else window.NotificationSystem?.success?.(result.duplicate ? 'Аватар уже куплен. Повторного списания нет.' : `${item.avatar} Аватар куплен за ${money(item.price)} ♦`);
+      }));
+    });
+    root.querySelectorAll('[data-shard-refund]').forEach(button => {
+      button.addEventListener('click', () => run(async () => {
+        const purchase = shardWallet.getSnapshot().purchases.find(row => row.purchaseId === button.dataset.shardRefund);
+        if (!purchase) return;
+        if (!await confirmOperation({ title: 'Вернуть аватар?', confirmText: `Вернуть ${money(purchase.amount)} ♦`,
+          textHtml: `<p>На кошелёк вернётся <b>${money(purchase.amount)} ♦</b>. Аватар удалится из купленных. Если он выбран в профиле, приложение заменит его обычным аватаром.</p>` })) return;
+        const result = await shardWallet.refundAvatar(purchase, { confirmed: true });
+        window.NotificationSystem?.success?.(result.duplicate ? 'Возврат уже выполнен. Повторного начисления нет.' : `Возвращено ${money(purchase.amount)} ♦`);
+      }));
+    });
   };
 
   try {
     await window.ListeningReceipts?.refreshStatus?.().catch(() => null);
-    if (!shardWallet.getSnapshot().available) {
-      await shardWallet.refresh({ force: true });
-    }
+    await shardWallet.refresh();
     render();
   } catch (error) {
     root.innerHTML = `
@@ -15944,133 +16029,145 @@ export default { loadShardsView };
 // FILE: /scripts/app/shards/wallet-service.js
 import { requestSocialAction } from '../../core/social-session.js';
 
-const emptyWallet = () => ({
-  available: false,
-  version: 0,
-  shards: 0,
-  locked: 0,
-  spendable: 0,
-  earned: 0,
-  spent: 0,
-  purchasedAvatarIds: [],
-  purchasedAvatars: [],
-  updatedAt: 0
-});
+const emptyWallet = () => ({ available: false, version: 0, shards: 0, locked: 0,
+  spendable: 0, earned: 0, spent: 0, purchasedAvatarIds: [], purchasedAvatars: [],
+  purchases: [], history: [], updatedAt: 0 });
 
 class ShardWalletService {
   constructor() {
     this.wallet = emptyWallet();
     this.catalog = [];
     this.loading = null;
+    this.mutation = null;
+    this.pendingPurchases = new Map();
+    this.epoch = 0;
+    this.detailsAt = 0;
+    this.accountId = this.readAccountId();
+  }
+
+  readAccountId() {
+    const profile = window.YandexAuth?.getProfile?.() || {};
+    return String(profile.yandexId || profile.id || '');
   }
 
   isAuthorized() {
-    return (
-      window.YandexAuth?.getSessionStatus?.() === 'active' &&
-      window.YandexAuth?.isTokenAlive?.()
-    );
+    return window.YandexAuth?.getSessionStatus?.() === 'active' && window.YandexAuth?.isTokenAlive?.();
   }
 
   getSnapshot() {
-    return {
-      ...this.wallet,
-      purchasedAvatarIds: [
-        ...(this.wallet.purchasedAvatarIds || [])
-      ],
-      purchasedAvatars: [
-        ...(this.wallet.purchasedAvatars || [])
-      ]
-    };
+    return { ...this.wallet,
+      purchasedAvatarIds: [...this.wallet.purchasedAvatarIds],
+      purchasedAvatars: this.wallet.purchasedAvatars.map(item => ({ ...item })),
+      purchases: this.wallet.purchases.map(item => ({ ...item })),
+      history: this.wallet.history.map(item => ({ ...item })) };
   }
 
-  getCatalog() {
-    return this.catalog.map(item => ({ ...item }));
-  }
+  getCatalog() { return this.catalog.map(item => ({ ...item })); }
 
   emit(reason = 'refresh') {
-    window.dispatchEvent(new CustomEvent(
-      'shards:wallet-updated',
-      {
-        detail: {
-          reason,
-          wallet: this.getSnapshot(),
-          catalog: this.getCatalog()
-        }
-      }
-    ));
+    window.dispatchEvent(new CustomEvent('shards:wallet-updated', {
+      detail: { reason, wallet: this.getSnapshot(), catalog: this.getCatalog() }
+    }));
   }
 
   ingest(wallet, { catalog = null, reason = 'server_result' } = {}) {
     if (!wallet || typeof wallet !== 'object' || Array.isArray(wallet)) return this.getSnapshot();
-    this.wallet = { ...emptyWallet(), ...wallet, available: wallet.available === true };
-    if (Array.isArray(catalog)) this.catalog = catalog.map(item => ({ ...item }));
+    // Older responses may arrive after a completed purchase/refund.
+    if (this.wallet.available && Number(wallet.updatedAt) < Number(this.wallet.updatedAt)) return this.getSnapshot();
+    const history = Array.isArray(wallet.history) ? wallet.history : this.wallet.history;
+    if (Number(wallet.updatedAt) > Number(this.wallet.updatedAt) && !Array.isArray(wallet.history)) this.detailsAt = 0;
+    this.wallet = { ...emptyWallet(), ...wallet, history, purchases: Array.isArray(wallet.purchases) ? wallet.purchases : this.wallet.purchases, available: wallet.available === true };
+    const items = Array.isArray(wallet.catalog) ? wallet.catalog : catalog;
+    if (Array.isArray(items)) this.catalog = items.map(item => ({ ...item }));
+    if (Array.isArray(wallet.history)) this.detailsAt = Date.now();
     this.emit(reason);
     return this.getSnapshot();
   }
 
   reset(reason = 'logout') {
+    this.epoch++;
     this.wallet = emptyWallet();
     this.catalog = [];
+    this.loading = null;
+    this.mutation = null;
+    this.pendingPurchases.clear();
+    this.detailsAt = 0;
     this.emit(reason);
   }
 
   async refresh({ force = false } = {}) {
-    if (!this.isAuthorized()) {
-      this.reset('unauthorized');
-      return this.getSnapshot();
-    }
-
+    if (!this.isAuthorized()) { this.reset('unauthorized'); return this.getSnapshot(); }
     if (this.loading) return this.loading;
-
-    this.loading = requestSocialAction('wallet_get', {})
-      .then(result => this.ingest(result?.wallet, {
-        catalog: result?.catalog,
-        reason: 'refresh'
-      }))
-      .finally(() => {
-        this.loading = null;
-      });
-
-    return this.loading;
+    if (!force && this.catalog.length && Date.now() - this.detailsAt < 30000) return this.getSnapshot();
+    const epoch = this.epoch;
+    const pending = requestSocialAction('wallet_get', {})
+      .then(result => epoch === this.epoch ? this.ingest(result?.wallet, {
+        catalog: result?.catalog, reason: 'refresh'
+      }) : this.getSnapshot())
+      .finally(() => { if (this.loading === pending) this.loading = null; });
+    this.loading = pending;
+    return pending;
   }
 
-  async purchaseAvatar(itemId) {
-    if (!this.isAuthorized()) {
-      throw new Error('wallet_auth_required');
-    }
+  async mutate(action, body, reason) {
+    if (!this.isAuthorized()) throw new Error('wallet_auth_required');
+    if (this.mutation) throw new Error('wallet_operation_pending');
+    const epoch = this.epoch;
+    const pending = requestSocialAction(action, body);
+    this.mutation = pending;
+    try {
+      const result = await pending;
+      if (epoch !== this.epoch) throw new Error('wallet_account_changed');
+      if (result?.ok !== true) throw new Error(result?.reason || 'wallet_operation_failed');
+      if (result?.wallet) this.ingest(result.wallet, { reason });
+      return result;
+    } finally { if (this.mutation === pending) this.mutation = null; }
+  }
 
-    const result = await requestSocialAction(
-      'wallet_purchase_avatar',
-      {
-        itemId: String(itemId || '').trim(),
-        purchaseId: `purchase_${crypto.randomUUID()}`
+  async purchaseAvatar(item, { confirmed = false } = {}) {
+    if (!confirmed || !item?.id || !item.quote) throw new Error('wallet_confirmation_required');
+    let pending = this.pendingPurchases.get(item.id);
+    if (!pending || pending.quote !== item.quote) {
+      pending = { itemId: item.id, purchaseId: `purchase_${crypto.randomUUID()}`,
+        confirmed: true, expectedPrice: item.price, quote: item.quote,
+        generation: item.generation, expiresAt: item.expiresAt };
+      this.pendingPurchases.set(item.id, pending);
+    }
+    // Keep the same operation ID after a network failure; retry cannot debit twice.
+    const result = await this.mutate('wallet_purchase_avatar', pending, 'purchase');
+    this.pendingPurchases.delete(item.id);
+    return result;
+  }
+
+  async refundAvatar(purchase, { confirmed = false } = {}) {
+    if (!confirmed || !purchase?.purchaseId) throw new Error('wallet_confirmation_required');
+    const epoch = this.epoch;
+    const result = await this.mutate('wallet_refund_avatar', {
+      itemId: purchase.itemId, purchaseId: purchase.purchaseId, confirmed: true
+    }, 'refund');
+    const item = this.catalog.find(row => row.id === purchase.itemId);
+    try {
+      const { metaDB } = await import('../../analytics/meta-db.js');
+      const row = await metaDB.getGlobal('user_profile');
+      if (epoch !== this.epoch) return result;
+      if (item && row?.value?.avatar === item.avatar) {
+        const profile = { ...row.value, avatar: '😎', updatedAt: Date.now() };
+        await metaDB.setGlobal('user_profile', profile);
+        window.eventLogger?.log?.('PROFILE_UPDATED', null, { field: 'avatar', reset: true, value: profile.avatar });
       }
-    );
-
-    if (result?.wallet) {
-      this.wallet = {
-        ...emptyWallet(),
-        ...result.wallet,
-        available: true
-      };
-    }
-
-    this.emit('purchase');
+    } catch { /* The server refund is complete even if local profile storage is unavailable. */ }
     return result;
   }
 }
 
 export const shardWallet = new ShardWalletService();
 window.ShardWallet = shardWallet;
-
 window.addEventListener('yandex:auth:changed', event => {
-  if (event.detail?.status === 'active') {
-    shardWallet.refresh({ force: true }).catch(() => null);
-  } else {
-    shardWallet.reset('logout');
-  }
+  const nextId = String(event.detail?.profile?.yandexId || event.detail?.profile?.id || shardWallet.readAccountId());
+  if (event.detail?.status !== 'active' || (shardWallet.accountId && nextId && shardWallet.accountId !== nextId)) shardWallet.reset('auth_changed');
+  shardWallet.accountId = nextId;
+  if (event.detail?.status === 'active') shardWallet.refresh().catch(() => null);
 });
-
 export default shardWallet;
 
 //=================================================
@@ -19998,8 +20095,8 @@ export default window.CloudUsageMeter;
 //=================================================
 // FILE: /scripts/core/config.js
 export const APP_CONFIG = {
-  APP_VERSION: '9.4.6',
-  BUILD_DATE: '2026-11-29',
+  APP_VERSION: '9.4.7',
+  BUILD_DATE: '2026-12-07',
   PROMOCODE: 'VITRINA2025',
   ICON_ALBUMS_ORDER: [
     { key: 'byt-igrushkoy', title: 'Быть Игрушкой', icon: 'img/icon_album/icon-album-07.png', row: 'albums' },
@@ -24526,11 +24623,11 @@ export default { openTrackStatisticsModal };
 //=================================================
 // FILE: /.release/version.json
 {
-  "appVersion": "9.4.6",
-  "buildDate": "2026-11-29",
-  "friendsBuild": "9.4.6",
-  "gamesBuild": "9.4.6",
-  "warHeartsBuild": "9.4.6"
+  "appVersion": "9.4.7",
+  "buildDate": "2026-12-07",
+  "friendsBuild": "9.4.7",
+  "gamesBuild": "9.4.7",
+  "warHeartsBuild": "9.4.7"
 }
 
 //=================================================
@@ -24539,103 +24636,113 @@ export default { openTrackStatisticsModal };
 
 //=================================================
 // FILE: /data/listen-track-catalog.env.json
-{"GD-01":[217.056,"golos-dushi","193ece9d41cef5e1c538490bcd3df337"],"GD-02":[249.048,"golos-dushi","99d2c9dcdab70816c570920eb357f96f"],"GD-03":[258.408,"golos-dushi","1f3db08774954b35875184c9e41c4a66"],"GD-04":[316.08,"golos-dushi","fdd265b03ec329b178ee99e391039955"],"GD-05":[271.056,"golos-dushi","717b3b290408836bc3660332445ce20d"],"GD-06":[207.936,"golos-dushi","5de268b08670968f8f59e122662586e2"],"GD-07":[288.384,"golos-dushi","288bf97dd92e561c2736970ba9bb1ccf"],"GD-08":[232.056,"golos-dushi","070b512c2124076bf1bf780b2e276cd4"],"GD-09":[226.848,"golos-dushi","9f5ca3d7169272060147c6d030d0a7ee"],"GD-10":[263.856,"golos-dushi","9b985f144d1ded2b9b8b3c1228c5a679"],"GD-11":[337.968,"golos-dushi","6ca56a0fe34e5a971e24f0f1a189ba7c"],"GD-12":[228.048,"golos-dushi","821390583a983b7badd5fd5b25062a2e"],"GD-13":[251.976,"golos-dushi","7a5a2ee0830c267e5a8b5c7968f937ad"],"GD-14":[254.856,"golos-dushi","ef537b13f3209584105c24e3ee0744e8"],"KREV-01":[264.888,"krevetochka","cf0cd7393ea7bb767fe157c6dc75f2c2"],"KREV-02":[211.488,"krevetochka","ef445f5ea8217331561d497e2db62edb"],"MZD-01":[210.26,"mezhdu-zlom-i-dobrom","73da7ad14ca46aad9ef100d4553f2ae8"],"MZD-02":[248.976,"mezhdu-zlom-i-dobrom","39caaea7a613b9494c41c9aaacf1473d"],"MZD-03":[224.313,"mezhdu-zlom-i-dobrom","82d1b84613644a55c397eb9324c7ea78"],"MZD-04":[220.464,"mezhdu-zlom-i-dobrom","788235d12bf3900103dc99b68d740d7b"],"MZD-05":[208.17,"mezhdu-zlom-i-dobrom","04cb1db7fd7f084f6186674a7e3b2e88"],"MZD-06":[219.22,"mezhdu-zlom-i-dobrom","ee62545eede9cb9cc3a509dc26daa158"],"MZD-07":[237.096,"mezhdu-zlom-i-dobrom","17068029fb3261554258550be92300b7"],"MZD-08":[229.248,"mezhdu-zlom-i-dobrom","af8b34482423644a2ed4ecf2bbccb354"],"MZD-09":[219.115,"mezhdu-zlom-i-dobrom","555394a3e4a296aa9f361688eab74470"],"MZD-10":[295.968,"mezhdu-zlom-i-dobrom","2b8fa85a010325f117dccf1c1cda803a"],"MZD-11":[216.816,"mezhdu-zlom-i-dobrom","691e8ab68856bda8320be80ded3ab77f"],"MZD-12":[171.984,"mezhdu-zlom-i-dobrom","2cbe9f6467ce69e48b71804801a808f7"],"MZD-13":[215.876,"mezhdu-zlom-i-dobrom","be30a5fb85830e363c3e63dccf6c3e97"],"MZD-14":[222.407,"mezhdu-zlom-i-dobrom","d12000edccfc09a5c25826feee36b11b"],"MZD-15":[229.433,"mezhdu-zlom-i-dobrom","fae7d492c04f86d0d1829563d8f3b321"],"MZD-16":[200.928,"mezhdu-zlom-i-dobrom","cb560208eb5343138eb185676b69bcf3"],"IVR-14":[328.224,"ne-vse-ravno","b06dc8c0f3ec65ba6953a6c892266b16"],"NVR-01":[242.064,"ne-vse-ravno","b24fefbb576d569404e5d1431591d123"],"NVR-02":[235.944,"ne-vse-ravno","38fafb34cf13e39b7ed27c42a34ac131"],"NVR-03":[275.208,"ne-vse-ravno","86fd6944ba8dd8cad1aaf576f7ea03da"],"NVR-04":[266.208,"ne-vse-ravno","5a54ba1caff252d13b1f63e5c45ca63f"],"NVR-05":[212.256,"ne-vse-ravno","a086cac9f87cb50f7a2b0e9c7f69da03"],"NVR-06":[212.784,"ne-vse-ravno","41c6119df5bc4c934432e6e501612ebf"],"NVR-07":[201.648,"ne-vse-ravno","3c7ec0c795b7d79460e2bdcb2e7cd3a7"],"NVR-08":[257.088,"ne-vse-ravno","261f27df187a2c3c4d8caa8d4bc9e2b5"],"NVR-09":[219.576,"ne-vse-ravno","7929a734cd960dad153e33d30943d0c6"],"NVR-10":[219.528,"ne-vse-ravno","0073e6dc53759246d96075a623207172"],"NVR-11":[184.536,"ne-vse-ravno","f1363bbb50593ab90989ce8975feec6b"],"NVR-12":[161.736,"ne-vse-ravno","d47c395bea8954653f2be979cb39a59b"],"NVR-13":[208.584,"ne-vse-ravno","55c6964e5bd02ed3a557e3a0c56dc035"],"NVR-15":[307.368,"ne-vse-ravno","1218b172cc30217883633155394dbcb5"],"NE-01":[273.528,"neizvestniy","1646f2760d6e031d3bcfaf13924184ed"],"NE-02":[247.92,"neizvestniy","9de457bf39dfb1a04c0280724a825650"],"NE-03":[225.144,"neizvestniy","a12dd6d5862bdbea17d1561734de596a"],"NE-04":[284.832,"neizvestniy","43905aa07dc81c6a283e0a667c7a36bf"],"NE-05":[329.832,"neizvestniy","3bc7475b7fdf314077d51d2cb1b7f740"],"OS-01":[251.616,"odnazhdy-v-skazke","8ffe1347213278c710ccaa39d4d714a1"],"OS-02":[236.016,"odnazhdy-v-skazke","d7aa280e48a743a1603b7a38f06e8955"],"OS-03":[255.048,"odnazhdy-v-skazke","e443ee28fc1286808590c6edeb4b8aae"],"OS-04":[204.936,"odnazhdy-v-skazke","a0b03406f7d47127fd27f943c3f8d47c"],"OS-05":[232.776,"odnazhdy-v-skazke","e87646c82e690d36167e287322ba4115"],"OS-06":[172.248,"odnazhdy-v-skazke","20cceaee19dcd8093d256e48cc94270c"],"OS-07":[234.984,"odnazhdy-v-skazke","36fc2ff493c71a0156741c0e57155e9f"],"OS-08":[294.024,"odnazhdy-v-skazke","194778e30188fe345d720f956f9f6f8b"],"OS-09":[247.968,"odnazhdy-v-skazke","1753a1c383b3bc49edcfc24e9a653a5e"],"OS-10":[254.448,"odnazhdy-v-skazke","f297cedfbded3195fe76fcdf15f02e57"],"OS-11":[259.416,"odnazhdy-v-skazke","4b395ac66f44e86404c03a15eb7db097"],"OS-12":[184.248,"odnazhdy-v-skazke","28f5c0cb4142b1266cb33d62664f77d2"],"OS-13":[230.856,"odnazhdy-v-skazke","9cb7e4946039cb7e56297144f7cc5127"],"OS-14":[212.016,"odnazhdy-v-skazke","c6818b65b653867ab06971eae78c399c"],"OS-15":[279.768,"odnazhdy-v-skazke","1673b37fb863428b6f031b5049feb15c"],"VS-01":[332.28,"v-ssore","68f7fd47f433b38177a1a071b6ac3cf5"],"VS-02":[249.288,"v-ssore","38b82f28ac1e0e0c18976f04cb3daf9a"],"VS-03":[321.048,"v-ssore","d5ca1ea3d3e1e15881b3b74569b67b79"],"VS-04":[325.656,"v-ssore","7bd630dd91e5473c1031885d5758c671"],"VS-05":[254.784,"v-ssore","559eaa725484aca33e992ffc00b00314"],"VS-06":[306.36,"v-ssore","bc476c1ef41895fccc04f3d53b852226"],"VS-07":[335.856,"v-ssore","4d0508b5c30b951276f0c115536e9538"],"VS-08":[421.056,"v-ssore","3a3a7146d3e232af73fb8907f88e34e5"],"VS-09":[303.024,"v-ssore","0b845cd0f955ae59e34e4425faea1120"],"VS-10":[383.88,"v-ssore","1823a23fdbeb1b68e10dfa01d02221f0"]}
-
+{"BI-01":[262.992,"byt-igrushkoy","2f295c64196f1803b9da629e56422e73"],"BI-02":[269.64,"byt-igrushkoy","75e065621d0ae3b3c205b83531b06b6a"],"BI-03":[289.248,"byt-igrushkoy","193d0550a33625521b0df2366f04ca6a"],"BI-04":[257.376,"byt-igrushkoy","a4938b2e410521d19958f8ad425d84ca"],"BI-05":[229.08,"byt-igrushkoy","283fe336d393e36e0d977c37b1c4b89d"],"BI-06":[284.256,"byt-igrushkoy","50b63645bf93eb74a8dafed3a67a7684"],"BI-07":[175.944,"byt-igrushkoy","d675504b8944f4fe349fa5b599c714e1"],"BI-08":[340.848,"byt-igrushkoy","d4b0daeba2159354e165532c6140f430"],"BI-09":[243.6,"byt-igrushkoy","aac6cae378d9bcb7d5dd516386fafb32"],"BI-10":[299.64,"byt-igrushkoy","0d14756dab056052c8096bb3d01a9dea"],"GD-01":[217.032,"golos-dushi","7f6453e946c3e5e7d34e8c55cd2bd29a"],"GD-02":[249.024,"golos-dushi","4371ce918a07f99644aa7a2dc97b5515"],"GD-03":[258.384,"golos-dushi","b652434332cc00bffc51317f028cc3d8"],"GD-04":[316.056,"golos-dushi","254bc77886a05102ccffbe7f07006d44"],"GD-05":[271.032,"golos-dushi","ad90e1284669ef8961ccee32ef2e9f68"],"GD-06":[207.912,"golos-dushi","8cdcd372f5944fc481e806201e84efa0"],"GD-07":[288.36,"golos-dushi","cc7b848f2ce7c60a00aa00fa8a142096"],"GD-08":[232.032,"golos-dushi","5fc570ed97c5f7c3c5700fbd23d5bdd9"],"GD-09":[226.824,"golos-dushi","c307242535ad2eae34d52f2c1f0e56cb"],"GD-10":[263.832,"golos-dushi","2e4c7351fe1a074d281ccf08e83e5b86"],"GD-11":[337.944,"golos-dushi","0498b3538a542df0f7504f0ce1f9abf6"],"GD-12":[228.024,"golos-dushi","2e01baaf5223b6045d708b4d8d66d974"],"GD-13":[251.952,"golos-dushi","6ca6c5252eb217a39573aef5f8780999"],"GD-14":[254.832,"golos-dushi","b1b680e1fe5bbb8a8a8a9c3acf34f5cf"],"KREV-01":[264.864,"krevetochka","7b51ec23e149d7c455f7206e2e644e75"],"KREV-02":[211.464,"krevetochka","048fa8a689da11bf61164ed39e32d9fa"],"MZD-01":[210.233,"mezhdu-zlom-i-dobrom","e211eeb976ead6b95df47421b6100598"],"MZD-02":[248.952,"mezhdu-zlom-i-dobrom","ee5da9a86525b071ec0e5d76e7f23608"],"MZD-03":[224.287,"mezhdu-zlom-i-dobrom","b37dd22eeb53ceaf7c6487b48cffd0ea"],"MZD-04":[220.44,"mezhdu-zlom-i-dobrom","a7fa03a36c65bfa4a09505389a6b40a9"],"MZD-05":[208.144,"mezhdu-zlom-i-dobrom","cdf5e3d775d3a7a5462a814816d04bfc"],"MZD-06":[219.193,"mezhdu-zlom-i-dobrom","c3c09d71286f7ca1ed3bcc89c4690c32"],"MZD-07":[237.072,"mezhdu-zlom-i-dobrom","20e077092ffd35389b1e502598a31fe3"],"MZD-08":[229.224,"mezhdu-zlom-i-dobrom","5ba27172d0832ec8c5176799ed9a7a85"],"MZD-09":[219.089,"mezhdu-zlom-i-dobrom","00ced38c3551a55bba3a6040467bf4c8"],"MZD-10":[295.944,"mezhdu-zlom-i-dobrom","fc4722b29546e008e771b0cd2a5d846f"],"MZD-11":[216.79,"mezhdu-zlom-i-dobrom","037519be24978114d809dad6e5f17914"],"MZD-12":[171.96,"mezhdu-zlom-i-dobrom","5fda0260c932c30b83329587682d4308"],"MZD-13":[215.85,"mezhdu-zlom-i-dobrom","f73c9fdeafad8ec6e1ef3bce1fe3fbcc"],"MZD-14":[222.38,"mezhdu-zlom-i-dobrom","eb79bfdb8e827032c1dee01f7e4e2856"],"MZD-15":[229.407,"mezhdu-zlom-i-dobrom","81a88c96d5b4796326907c8328e75429"],"MZD-16":[200.904,"mezhdu-zlom-i-dobrom","40d5c2996c51aa0f75509aaf0f357c35"],"IVR-14":[328.2,"ne-vse-ravno","71abcb66d2c0fad065edd5b75a806cb0"],"NVR-01":[242.04,"ne-vse-ravno","66dcabf61adf73db810fd28c43e1fe1d"],"NVR-02":[235.92,"ne-vse-ravno","02dba169454eebed8abee8ee3bd4793f"],"NVR-03":[275.184,"ne-vse-ravno","1ef3f38f46dfabd689b55ad8e4758807"],"NVR-04":[266.184,"ne-vse-ravno","23eec0ce72a682ddade3a0f5423f4082"],"NVR-05":[212.232,"ne-vse-ravno","fe96fd932bf73931a0139deceb0c62cc"],"NVR-06":[212.76,"ne-vse-ravno","62b0bee3d6c18a2f351c2ea16d78eb3d"],"NVR-07":[201.624,"ne-vse-ravno","c76231d163fa698d96e3aeb4305cf91b"],"NVR-08":[257.064,"ne-vse-ravno","4b749cc714154ab8460d16cf4facc7f5"],"NVR-09":[219.552,"ne-vse-ravno","70657a20896aff32a4f2533cdc01b733"],"NVR-10":[219.504,"ne-vse-ravno","9019be83c0f0107d870a712eadc404e3"],"NVR-11":[184.512,"ne-vse-ravno","09d6fa83ac9c6efdebfaf10bbb52823a"],"NVR-12":[161.712,"ne-vse-ravno","429269575505fee814d4ffa4ac568b42"],"NVR-13":[208.56,"ne-vse-ravno","6afb4bf08bb41841045a244e908d1804"],"NVR-15":[307.344,"ne-vse-ravno","f3930d0bb1581360aefe793e7b966609"],"NE-01":[273.504,"neizvestniy","556b40837a92a8d9af27c4b0dd6c70d6"],"NE-02":[247.896,"neizvestniy","6290db07a8fffb41d414ddb1f691ee4d"],"NE-03":[225.12,"neizvestniy","7a8992bc90d54f9f3a167a8b10041199"],"NE-04":[284.808,"neizvestniy","f53dc626d6af398f62a491e7b7b5f6fe"],"NE-05":[329.808,"neizvestniy","d872ee8c46a59e663739930405d2a2d5"],"OS-01":[251.592,"odnazhdy-v-skazke","65a57b9e3d1f1ef0f571af7c3ee50989"],"OS-02":[235.992,"odnazhdy-v-skazke","0fc975ed02cc59de83225f0099b71b73"],"OS-03":[255.024,"odnazhdy-v-skazke","044a7439ffa99f0c366557a7687ccf30"],"OS-04":[204.912,"odnazhdy-v-skazke","93ee858c6c9c1a2bf0656acae655da34"],"OS-05":[232.752,"odnazhdy-v-skazke","6f39a1c548efd549478dc3c442ae3f4a"],"OS-06":[172.224,"odnazhdy-v-skazke","477eaf94607fed9a21bd7306ce69bb9a"],"OS-07":[234.96,"odnazhdy-v-skazke","1bb128138aee258cdb68ee4c09210518"],"OS-08":[294,"odnazhdy-v-skazke","a2955ea2abda190a7aa4a774b28678a9"],"OS-09":[247.944,"odnazhdy-v-skazke","b84fa1dc908149c87a9dd94647e0a4cd"],"OS-10":[254.424,"odnazhdy-v-skazke","ccfa7ad39977b5597ab7621291ba1426"],"OS-11":[259.392,"odnazhdy-v-skazke","5f32dd7cecf59b8796ba361993107b92"],"OS-12":[184.224,"odnazhdy-v-skazke","9e3b4da877231b26a7a2b9a15cda340b"],"OS-13":[230.832,"odnazhdy-v-skazke","57413bb84ac86351c47fc8609ce6c313"],"OS-14":[211.992,"odnazhdy-v-skazke","45831588df445b39725ad567715b8241"],"OS-15":[279.744,"odnazhdy-v-skazke","74056fca213081d9d7d6891aa52ace64"],"VS-01":[332.256,"v-ssore","94df8f6b4487d2f42686bdac6b15772a"],"VS-02":[249.264,"v-ssore","79dcdca85139176b4839ef52cf89f951"],"VS-03":[321.024,"v-ssore","7d18a92110a1e6fd1da903c1f70dd18b"],"VS-04":[325.632,"v-ssore","c4acb97cbf87688a41eadb796e516e3a"],"VS-05":[254.76,"v-ssore","1d6e9957100726a7fc671d01c2e91bda"],"VS-06":[306.336,"v-ssore","c8c5f54458b2ff917999b6ccb03b9183"],"VS-07":[335.832,"v-ssore","a811de1bc9ce59e1698b865618a26e41"],"VS-08":[421.032,"v-ssore","a51cdc58bbb37fff19dbef6831f8bb24"],"VS-09":[303,"v-ssore","75e358ad573951dbeb56e7180b49c4de"],"VS-10":[383.856,"v-ssore","e5ebf08055339829723c86cfc41e4930"]}
 //=================================================
 // FILE: /data/listen-track-catalog.function-env.json
 {
-  "LISTEN_TRACK_CATALOG_ALBUM_GOLOS_DUSHI": {"GD-01":[217.056,"golos-dushi","193ece9d41cef5e1c538490bcd3df337"],"GD-02":[249.048,"golos-dushi","99d2c9dcdab70816c570920eb357f96f"],"GD-03":[258.408,"golos-dushi","1f3db08774954b35875184c9e41c4a66"],"GD-04":[316.08,"golos-dushi","fdd265b03ec329b178ee99e391039955"],"GD-05":[271.056,"golos-dushi","717b3b290408836bc3660332445ce20d"],"GD-06":[207.936,"golos-dushi","5de268b08670968f8f59e122662586e2"],"GD-07":[288.384,"golos-dushi","288bf97dd92e561c2736970ba9bb1ccf"],"GD-08":[232.056,"golos-dushi","070b512c2124076bf1bf780b2e276cd4"],"GD-09":[226.848,"golos-dushi","9f5ca3d7169272060147c6d030d0a7ee"],"GD-10":[263.856,"golos-dushi","9b985f144d1ded2b9b8b3c1228c5a679"],"GD-11":[337.968,"golos-dushi","6ca56a0fe34e5a971e24f0f1a189ba7c"],"GD-12":[228.048,"golos-dushi","821390583a983b7badd5fd5b25062a2e"],"GD-13":[251.976,"golos-dushi","7a5a2ee0830c267e5a8b5c7968f937ad"],"GD-14":[254.856,"golos-dushi","ef537b13f3209584105c24e3ee0744e8"]},
-  "LISTEN_TRACK_CATALOG_ALBUM_KREVETOCHKA": {"KREV-01":[264.888,"krevetochka","cf0cd7393ea7bb767fe157c6dc75f2c2"],"KREV-02":[211.488,"krevetochka","ef445f5ea8217331561d497e2db62edb"]},
-  "LISTEN_TRACK_CATALOG_ALBUM_MEZHDU_ZLOM_I_DOBROM": {"MZD-01":[210.26,"mezhdu-zlom-i-dobrom","73da7ad14ca46aad9ef100d4553f2ae8"],"MZD-02":[248.976,"mezhdu-zlom-i-dobrom","39caaea7a613b9494c41c9aaacf1473d"],"MZD-03":[224.313,"mezhdu-zlom-i-dobrom","82d1b84613644a55c397eb9324c7ea78"],"MZD-04":[220.464,"mezhdu-zlom-i-dobrom","788235d12bf3900103dc99b68d740d7b"],"MZD-05":[208.17,"mezhdu-zlom-i-dobrom","04cb1db7fd7f084f6186674a7e3b2e88"],"MZD-06":[219.22,"mezhdu-zlom-i-dobrom","ee62545eede9cb9cc3a509dc26daa158"],"MZD-07":[237.096,"mezhdu-zlom-i-dobrom","17068029fb3261554258550be92300b7"],"MZD-08":[229.248,"mezhdu-zlom-i-dobrom","af8b34482423644a2ed4ecf2bbccb354"],"MZD-09":[219.115,"mezhdu-zlom-i-dobrom","555394a3e4a296aa9f361688eab74470"],"MZD-10":[295.968,"mezhdu-zlom-i-dobrom","2b8fa85a010325f117dccf1c1cda803a"],"MZD-11":[216.816,"mezhdu-zlom-i-dobrom","691e8ab68856bda8320be80ded3ab77f"],"MZD-12":[171.984,"mezhdu-zlom-i-dobrom","2cbe9f6467ce69e48b71804801a808f7"],"MZD-13":[215.876,"mezhdu-zlom-i-dobrom","be30a5fb85830e363c3e63dccf6c3e97"],"MZD-14":[222.407,"mezhdu-zlom-i-dobrom","d12000edccfc09a5c25826feee36b11b"],"MZD-15":[229.433,"mezhdu-zlom-i-dobrom","fae7d492c04f86d0d1829563d8f3b321"],"MZD-16":[200.928,"mezhdu-zlom-i-dobrom","cb560208eb5343138eb185676b69bcf3"]},
-  "LISTEN_TRACK_CATALOG_ALBUM_NE_VSE_RAVNO": {"IVR-14":[328.224,"ne-vse-ravno","b06dc8c0f3ec65ba6953a6c892266b16"],"NVR-01":[242.064,"ne-vse-ravno","b24fefbb576d569404e5d1431591d123"],"NVR-02":[235.944,"ne-vse-ravno","38fafb34cf13e39b7ed27c42a34ac131"],"NVR-03":[275.208,"ne-vse-ravno","86fd6944ba8dd8cad1aaf576f7ea03da"],"NVR-04":[266.208,"ne-vse-ravno","5a54ba1caff252d13b1f63e5c45ca63f"],"NVR-05":[212.256,"ne-vse-ravno","a086cac9f87cb50f7a2b0e9c7f69da03"],"NVR-06":[212.784,"ne-vse-ravno","41c6119df5bc4c934432e6e501612ebf"],"NVR-07":[201.648,"ne-vse-ravno","3c7ec0c795b7d79460e2bdcb2e7cd3a7"],"NVR-08":[257.088,"ne-vse-ravno","261f27df187a2c3c4d8caa8d4bc9e2b5"],"NVR-09":[219.576,"ne-vse-ravno","7929a734cd960dad153e33d30943d0c6"],"NVR-10":[219.528,"ne-vse-ravno","0073e6dc53759246d96075a623207172"],"NVR-11":[184.536,"ne-vse-ravno","f1363bbb50593ab90989ce8975feec6b"],"NVR-12":[161.736,"ne-vse-ravno","d47c395bea8954653f2be979cb39a59b"],"NVR-13":[208.584,"ne-vse-ravno","55c6964e5bd02ed3a557e3a0c56dc035"],"NVR-15":[307.368,"ne-vse-ravno","1218b172cc30217883633155394dbcb5"]},
-  "LISTEN_TRACK_CATALOG_ALBUM_NEIZVESTNIY": {"NE-01":[273.528,"neizvestniy","1646f2760d6e031d3bcfaf13924184ed"],"NE-02":[247.92,"neizvestniy","9de457bf39dfb1a04c0280724a825650"],"NE-03":[225.144,"neizvestniy","a12dd6d5862bdbea17d1561734de596a"],"NE-04":[284.832,"neizvestniy","43905aa07dc81c6a283e0a667c7a36bf"],"NE-05":[329.832,"neizvestniy","3bc7475b7fdf314077d51d2cb1b7f740"]},
-  "LISTEN_TRACK_CATALOG_ALBUM_ODNAZHDY_V_SKAZKE": {"OS-01":[251.616,"odnazhdy-v-skazke","8ffe1347213278c710ccaa39d4d714a1"],"OS-02":[236.016,"odnazhdy-v-skazke","d7aa280e48a743a1603b7a38f06e8955"],"OS-03":[255.048,"odnazhdy-v-skazke","e443ee28fc1286808590c6edeb4b8aae"],"OS-04":[204.936,"odnazhdy-v-skazke","a0b03406f7d47127fd27f943c3f8d47c"],"OS-05":[232.776,"odnazhdy-v-skazke","e87646c82e690d36167e287322ba4115"],"OS-06":[172.248,"odnazhdy-v-skazke","20cceaee19dcd8093d256e48cc94270c"],"OS-07":[234.984,"odnazhdy-v-skazke","36fc2ff493c71a0156741c0e57155e9f"],"OS-08":[294.024,"odnazhdy-v-skazke","194778e30188fe345d720f956f9f6f8b"],"OS-09":[247.968,"odnazhdy-v-skazke","1753a1c383b3bc49edcfc24e9a653a5e"],"OS-10":[254.448,"odnazhdy-v-skazke","f297cedfbded3195fe76fcdf15f02e57"],"OS-11":[259.416,"odnazhdy-v-skazke","4b395ac66f44e86404c03a15eb7db097"],"OS-12":[184.248,"odnazhdy-v-skazke","28f5c0cb4142b1266cb33d62664f77d2"],"OS-13":[230.856,"odnazhdy-v-skazke","9cb7e4946039cb7e56297144f7cc5127"],"OS-14":[212.016,"odnazhdy-v-skazke","c6818b65b653867ab06971eae78c399c"],"OS-15":[279.768,"odnazhdy-v-skazke","1673b37fb863428b6f031b5049feb15c"]},
-  "LISTEN_TRACK_CATALOG_ALBUM_V_SSORE": {"VS-01":[332.28,"v-ssore","68f7fd47f433b38177a1a071b6ac3cf5"],"VS-02":[249.288,"v-ssore","38b82f28ac1e0e0c18976f04cb3daf9a"],"VS-03":[321.048,"v-ssore","d5ca1ea3d3e1e15881b3b74569b67b79"],"VS-04":[325.656,"v-ssore","7bd630dd91e5473c1031885d5758c671"],"VS-05":[254.784,"v-ssore","559eaa725484aca33e992ffc00b00314"],"VS-06":[306.36,"v-ssore","bc476c1ef41895fccc04f3d53b852226"],"VS-07":[335.856,"v-ssore","4d0508b5c30b951276f0c115536e9538"],"VS-08":[421.056,"v-ssore","3a3a7146d3e232af73fb8907f88e34e5"],"VS-09":[303.024,"v-ssore","0b845cd0f955ae59e34e4425faea1120"],"VS-10":[383.88,"v-ssore","1823a23fdbeb1b68e10dfa01d02221f0"]}
+  "LISTEN_TRACK_CATALOG_ALBUM_BYT_IGRUSHKOY": {"BI-01":[262.992,"byt-igrushkoy","2f295c64196f1803b9da629e56422e73"],"BI-02":[269.64,"byt-igrushkoy","75e065621d0ae3b3c205b83531b06b6a"],"BI-03":[289.248,"byt-igrushkoy","193d0550a33625521b0df2366f04ca6a"],"BI-04":[257.376,"byt-igrushkoy","a4938b2e410521d19958f8ad425d84ca"],"BI-05":[229.08,"byt-igrushkoy","283fe336d393e36e0d977c37b1c4b89d"],"BI-06":[284.256,"byt-igrushkoy","50b63645bf93eb74a8dafed3a67a7684"],"BI-07":[175.944,"byt-igrushkoy","d675504b8944f4fe349fa5b599c714e1"],"BI-08":[340.848,"byt-igrushkoy","d4b0daeba2159354e165532c6140f430"],"BI-09":[243.6,"byt-igrushkoy","aac6cae378d9bcb7d5dd516386fafb32"],"BI-10":[299.64,"byt-igrushkoy","0d14756dab056052c8096bb3d01a9dea"]},
+  "LISTEN_TRACK_CATALOG_ALBUM_GOLOS_DUSHI": {"GD-01":[217.032,"golos-dushi","7f6453e946c3e5e7d34e8c55cd2bd29a"],"GD-02":[249.024,"golos-dushi","4371ce918a07f99644aa7a2dc97b5515"],"GD-03":[258.384,"golos-dushi","b652434332cc00bffc51317f028cc3d8"],"GD-04":[316.056,"golos-dushi","254bc77886a05102ccffbe7f07006d44"],"GD-05":[271.032,"golos-dushi","ad90e1284669ef8961ccee32ef2e9f68"],"GD-06":[207.912,"golos-dushi","8cdcd372f5944fc481e806201e84efa0"],"GD-07":[288.36,"golos-dushi","cc7b848f2ce7c60a00aa00fa8a142096"],"GD-08":[232.032,"golos-dushi","5fc570ed97c5f7c3c5700fbd23d5bdd9"],"GD-09":[226.824,"golos-dushi","c307242535ad2eae34d52f2c1f0e56cb"],"GD-10":[263.832,"golos-dushi","2e4c7351fe1a074d281ccf08e83e5b86"],"GD-11":[337.944,"golos-dushi","0498b3538a542df0f7504f0ce1f9abf6"],"GD-12":[228.024,"golos-dushi","2e01baaf5223b6045d708b4d8d66d974"],"GD-13":[251.952,"golos-dushi","6ca6c5252eb217a39573aef5f8780999"],"GD-14":[254.832,"golos-dushi","b1b680e1fe5bbb8a8a8a9c3acf34f5cf"]},
+  "LISTEN_TRACK_CATALOG_ALBUM_KREVETOCHKA": {"KREV-01":[264.864,"krevetochka","7b51ec23e149d7c455f7206e2e644e75"],"KREV-02":[211.464,"krevetochka","048fa8a689da11bf61164ed39e32d9fa"]},
+  "LISTEN_TRACK_CATALOG_ALBUM_MEZHDU_ZLOM_I_DOBROM": {"MZD-01":[210.233,"mezhdu-zlom-i-dobrom","e211eeb976ead6b95df47421b6100598"],"MZD-02":[248.952,"mezhdu-zlom-i-dobrom","ee5da9a86525b071ec0e5d76e7f23608"],"MZD-03":[224.287,"mezhdu-zlom-i-dobrom","b37dd22eeb53ceaf7c6487b48cffd0ea"],"MZD-04":[220.44,"mezhdu-zlom-i-dobrom","a7fa03a36c65bfa4a09505389a6b40a9"],"MZD-05":[208.144,"mezhdu-zlom-i-dobrom","cdf5e3d775d3a7a5462a814816d04bfc"],"MZD-06":[219.193,"mezhdu-zlom-i-dobrom","c3c09d71286f7ca1ed3bcc89c4690c32"],"MZD-07":[237.072,"mezhdu-zlom-i-dobrom","20e077092ffd35389b1e502598a31fe3"],"MZD-08":[229.224,"mezhdu-zlom-i-dobrom","5ba27172d0832ec8c5176799ed9a7a85"],"MZD-09":[219.089,"mezhdu-zlom-i-dobrom","00ced38c3551a55bba3a6040467bf4c8"],"MZD-10":[295.944,"mezhdu-zlom-i-dobrom","fc4722b29546e008e771b0cd2a5d846f"],"MZD-11":[216.79,"mezhdu-zlom-i-dobrom","037519be24978114d809dad6e5f17914"],"MZD-12":[171.96,"mezhdu-zlom-i-dobrom","5fda0260c932c30b83329587682d4308"],"MZD-13":[215.85,"mezhdu-zlom-i-dobrom","f73c9fdeafad8ec6e1ef3bce1fe3fbcc"],"MZD-14":[222.38,"mezhdu-zlom-i-dobrom","eb79bfdb8e827032c1dee01f7e4e2856"],"MZD-15":[229.407,"mezhdu-zlom-i-dobrom","81a88c96d5b4796326907c8328e75429"],"MZD-16":[200.904,"mezhdu-zlom-i-dobrom","40d5c2996c51aa0f75509aaf0f357c35"]},
+  "LISTEN_TRACK_CATALOG_ALBUM_NE_VSE_RAVNO": {"IVR-14":[328.2,"ne-vse-ravno","71abcb66d2c0fad065edd5b75a806cb0"],"NVR-01":[242.04,"ne-vse-ravno","66dcabf61adf73db810fd28c43e1fe1d"],"NVR-02":[235.92,"ne-vse-ravno","02dba169454eebed8abee8ee3bd4793f"],"NVR-03":[275.184,"ne-vse-ravno","1ef3f38f46dfabd689b55ad8e4758807"],"NVR-04":[266.184,"ne-vse-ravno","23eec0ce72a682ddade3a0f5423f4082"],"NVR-05":[212.232,"ne-vse-ravno","fe96fd932bf73931a0139deceb0c62cc"],"NVR-06":[212.76,"ne-vse-ravno","62b0bee3d6c18a2f351c2ea16d78eb3d"],"NVR-07":[201.624,"ne-vse-ravno","c76231d163fa698d96e3aeb4305cf91b"],"NVR-08":[257.064,"ne-vse-ravno","4b749cc714154ab8460d16cf4facc7f5"],"NVR-09":[219.552,"ne-vse-ravno","70657a20896aff32a4f2533cdc01b733"],"NVR-10":[219.504,"ne-vse-ravno","9019be83c0f0107d870a712eadc404e3"],"NVR-11":[184.512,"ne-vse-ravno","09d6fa83ac9c6efdebfaf10bbb52823a"],"NVR-12":[161.712,"ne-vse-ravno","429269575505fee814d4ffa4ac568b42"],"NVR-13":[208.56,"ne-vse-ravno","6afb4bf08bb41841045a244e908d1804"],"NVR-15":[307.344,"ne-vse-ravno","f3930d0bb1581360aefe793e7b966609"]},
+  "LISTEN_TRACK_CATALOG_ALBUM_NEIZVESTNIY": {"NE-01":[273.504,"neizvestniy","556b40837a92a8d9af27c4b0dd6c70d6"],"NE-02":[247.896,"neizvestniy","6290db07a8fffb41d414ddb1f691ee4d"],"NE-03":[225.12,"neizvestniy","7a8992bc90d54f9f3a167a8b10041199"],"NE-04":[284.808,"neizvestniy","f53dc626d6af398f62a491e7b7b5f6fe"],"NE-05":[329.808,"neizvestniy","d872ee8c46a59e663739930405d2a2d5"]},
+  "LISTEN_TRACK_CATALOG_ALBUM_ODNAZHDY_V_SKAZKE": {"OS-01":[251.592,"odnazhdy-v-skazke","65a57b9e3d1f1ef0f571af7c3ee50989"],"OS-02":[235.992,"odnazhdy-v-skazke","0fc975ed02cc59de83225f0099b71b73"],"OS-03":[255.024,"odnazhdy-v-skazke","044a7439ffa99f0c366557a7687ccf30"],"OS-04":[204.912,"odnazhdy-v-skazke","93ee858c6c9c1a2bf0656acae655da34"],"OS-05":[232.752,"odnazhdy-v-skazke","6f39a1c548efd549478dc3c442ae3f4a"],"OS-06":[172.224,"odnazhdy-v-skazke","477eaf94607fed9a21bd7306ce69bb9a"],"OS-07":[234.96,"odnazhdy-v-skazke","1bb128138aee258cdb68ee4c09210518"],"OS-08":[294,"odnazhdy-v-skazke","a2955ea2abda190a7aa4a774b28678a9"],"OS-09":[247.944,"odnazhdy-v-skazke","b84fa1dc908149c87a9dd94647e0a4cd"],"OS-10":[254.424,"odnazhdy-v-skazke","ccfa7ad39977b5597ab7621291ba1426"],"OS-11":[259.392,"odnazhdy-v-skazke","5f32dd7cecf59b8796ba361993107b92"],"OS-12":[184.224,"odnazhdy-v-skazke","9e3b4da877231b26a7a2b9a15cda340b"],"OS-13":[230.832,"odnazhdy-v-skazke","57413bb84ac86351c47fc8609ce6c313"],"OS-14":[211.992,"odnazhdy-v-skazke","45831588df445b39725ad567715b8241"],"OS-15":[279.744,"odnazhdy-v-skazke","74056fca213081d9d7d6891aa52ace64"]},
+  "LISTEN_TRACK_CATALOG_ALBUM_V_SSORE": {"VS-01":[332.256,"v-ssore","94df8f6b4487d2f42686bdac6b15772a"],"VS-02":[249.264,"v-ssore","79dcdca85139176b4839ef52cf89f951"],"VS-03":[321.024,"v-ssore","7d18a92110a1e6fd1da903c1f70dd18b"],"VS-04":[325.632,"v-ssore","c4acb97cbf87688a41eadb796e516e3a"],"VS-05":[254.76,"v-ssore","1d6e9957100726a7fc671d01c2e91bda"],"VS-06":[306.336,"v-ssore","c8c5f54458b2ff917999b6ccb03b9183"],"VS-07":[335.832,"v-ssore","a811de1bc9ce59e1698b865618a26e41"],"VS-08":[421.032,"v-ssore","a51cdc58bbb37fff19dbef6831f8bb24"],"VS-09":[303,"v-ssore","75e358ad573951dbeb56e7180b49c4de"],"VS-10":[383.856,"v-ssore","e5ebf08055339829723c86cfc41e4930"]}
 }
 
 //=================================================
 // FILE: /data/listen-track-catalog.json
 {
   "version": 1,
-  "generatedAt": "2026-08-19T13:43:58.584Z",
+  "generatedAt": "2026-11-29T00:50:31.498Z",
   "tracks": [
-    {"uid":"GD-01","trackVersion":"193ece9d41cef5e1c538490bcd3df337","title":"Волна","album":"golos-dushi","albumTitle":"Голос Души","duration":217.056,"hi":{"duration":217.032,"bytes":8875762,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/01.mp3"},"lo":{"duration":217.056,"bytes":5401883,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/01.mp3"}},
-    {"uid":"GD-02","trackVersion":"99d2c9dcdab70816c570920eb357f96f","title":"Цена Счастья","album":"golos-dushi","albumTitle":"Голос Души","duration":249.048,"hi":{"duration":249.024,"bytes":10155674,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/02.mp3"},"lo":{"duration":249.048,"bytes":6169904,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/02.mp3"}},
-    {"uid":"GD-03","trackVersion":"1f3db08774954b35875184c9e41c4a66","title":"Гадкая","album":"golos-dushi","albumTitle":"Голос Души","duration":258.408,"hi":{"duration":258.384,"bytes":10529486,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/03.mp3"},"lo":{"duration":258.408,"bytes":6393987,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/03.mp3"}},
-    {"uid":"GD-04","trackVersion":"fdd265b03ec329b178ee99e391039955","title":"Голос Души","album":"golos-dushi","albumTitle":"Голос Души","duration":316.08,"hi":{"duration":316.056,"bytes":12838006,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/04.mp3"},"lo":{"duration":316.08,"bytes":7779565,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/04.mp3"}},
-    {"uid":"GD-05","trackVersion":"717b3b290408836bc3660332445ce20d","title":"Ангел","album":"golos-dushi","albumTitle":"Голос Души","duration":271.056,"hi":{"duration":271.032,"bytes":11036102,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/05.mp3"},"lo":{"duration":271.056,"bytes":6698163,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/05.mp3"}},
-    {"uid":"GD-06","trackVersion":"5de268b08670968f8f59e122662586e2","title":"Завтра Настанет Всегда","album":"golos-dushi","albumTitle":"Голос Души","duration":207.936,"hi":{"duration":207.912,"bytes":8509860,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/06.mp3"},"lo":{"duration":207.936,"bytes":5182021,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/06.mp3"}},
-    {"uid":"GD-07","trackVersion":"288bf97dd92e561c2736970ba9bb1ccf","title":"Упала Слеза","album":"golos-dushi","albumTitle":"Голос Души","duration":288.384,"hi":{"duration":288.36,"bytes":11730128,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/07.mp3"},"lo":{"duration":288.384,"bytes":7114864,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/07.mp3"}},
-    {"uid":"GD-08","trackVersion":"070b512c2124076bf1bf780b2e276cd4","title":"Путеводная Звезда","album":"golos-dushi","albumTitle":"Голос Души","duration":232.056,"hi":{"duration":232.032,"bytes":9476076,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/08.mp3"},"lo":{"duration":232.056,"bytes":5762154,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/08.mp3"}},
-    {"uid":"GD-09","trackVersion":"9f5ca3d7169272060147c6d030d0a7ee","title":"Мелодии Дождей","album":"golos-dushi","albumTitle":"Голос Души","duration":226.848,"hi":{"duration":226.824,"bytes":9266276,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/09.mp3"},"lo":{"duration":226.848,"bytes":5635855,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/09.mp3"}},
-    {"uid":"GD-10","trackVersion":"9b985f144d1ded2b9b8b3c1228c5a679","title":"Прекрасная Ложь","album":"golos-dushi","albumTitle":"Голос Души","duration":263.856,"hi":{"duration":263.832,"bytes":10746954,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/10.mp3"},"lo":{"duration":263.856,"bytes":6524344,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/10.mp3"}},
-    {"uid":"GD-11","trackVersion":"6ca56a0fe34e5a971e24f0f1a189ba7c","title":"Одиночество","album":"golos-dushi","albumTitle":"Голос Души","duration":337.968,"hi":{"duration":337.944,"bytes":13712424,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/11.mp3"},"lo":{"duration":337.968,"bytes":8303925,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/11.mp3"}},
-    {"uid":"GD-12","trackVersion":"821390583a983b7badd5fd5b25062a2e","title":"Колыбельная","album":"golos-dushi","albumTitle":"Голос Души","duration":228.048,"hi":{"duration":228.024,"bytes":9314048,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/12.mp3"},"lo":{"duration":228.048,"bytes":5664429,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/12.mp3"}},
-    {"uid":"GD-13","trackVersion":"7a5a2ee0830c267e5a8b5c7968f937ad","title":"Улыбка Весны","album":"golos-dushi","albumTitle":"Голос Души","duration":251.976,"hi":{"duration":251.952,"bytes":10271512,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/13.mp3"},"lo":{"duration":251.976,"bytes":6239026,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/13.mp3"}},
-    {"uid":"GD-14","trackVersion":"ef537b13f3209584105c24e3ee0744e8","title":"Лёд","album":"golos-dushi","albumTitle":"Голос Души","duration":254.856,"hi":{"duration":254.832,"bytes":10387828,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/14.mp3"},"lo":{"duration":254.856,"bytes":6309115,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/14.mp3"}},
-    {"uid":"KREV-01","trackVersion":"cf0cd7393ea7bb767fe157c6dc75f2c2","title":"Упала Слеза","album":"krevetochka","albumTitle":"КРЕВЕツTOCHKA","duration":264.888,"hi":{"duration":264.864,"bytes":10727831,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/krevetochka/audio/%D0%9A%D0%A0%D0%95%D0%92%D0%95%E3%83%84TOCHKA%20-%20%D0%A3%D0%BF%D0%B0%D0%BB%D0%B0%20%D0%A1%D0%BB%D0%B5%D0%B7%D0%B0.mp3"},"lo":{"duration":264.888,"bytes":6489140,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/krevetochka/audio_low/%D0%9A%D0%A0%D0%95%D0%92%D0%95%E3%83%84TOCHKA%20-%20%D0%A3%D0%BF%D0%B0%D0%BB%D0%B0%20%D0%A1%D0%BB%D0%B5%D0%B7%D0%B0.mp3"}},
-    {"uid":"KREV-02","trackVersion":"ef445f5ea8217331561d497e2db62edb","title":"Принц","album":"krevetochka","albumTitle":"КРЕВЕツTOCHKA","duration":211.488,"hi":{"duration":211.464,"bytes":8591819,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/krevetochka/audio/%D0%9A%D0%A0%D0%95%D0%92%D0%95%E3%83%84TOCHKA%20-%20%D0%9F%D1%80%D0%B8%D0%BD%D1%86.mp3"},"lo":{"duration":211.488,"bytes":5207529,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/krevetochka/audio_low/%D0%9A%D0%A0%D0%95%D0%92%D0%95%E3%83%84TOCHKA%20-%20%D0%9F%D1%80%D0%B8%D0%BD%D1%86.mp3"}},
-    {"uid":"MZD-01","trackVersion":"73da7ad14ca46aad9ef100d4553f2ae8","title":"Рулетка","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":210.26,"hi":{"duration":210.233,"bytes":8565497,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/01.mp3"},"lo":{"duration":210.26,"bytes":5200551,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/01.mp3"}},
-    {"uid":"MZD-02","trackVersion":"39caaea7a613b9494c41c9aaacf1473d","title":"Дыхание 24/7","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":248.976,"hi":{"duration":248.952,"bytes":10114026,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/02.mp3"},"lo":{"duration":248.976,"bytes":6129537,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/02.mp3"}},
-    {"uid":"MZD-03","trackVersion":"82d1b84613644a55c397eb9324c7ea78","title":"Витрина разбита","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":224.313,"hi":{"duration":224.287,"bytes":9127294,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/03.mp3"},"lo":{"duration":224.313,"bytes":5537495,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/03.mp3"}},
-    {"uid":"MZD-04","trackVersion":"788235d12bf3900103dc99b68d740d7b","title":"Кошки-мышки","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":220.464,"hi":{"duration":220.44,"bytes":8973414,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/04.mp3"},"lo":{"duration":220.464,"bytes":5445127,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/04.mp3"}},
-    {"uid":"MZD-05","trackVersion":"04cb1db7fd7f084f6186674a7e3b2e88","title":"Всё включено","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":208.17,"hi":{"duration":208.144,"bytes":8481332,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/05.mp3"},"lo":{"duration":208.17,"bytes":5149866,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/05.mp3"}},
-    {"uid":"MZD-06","trackVersion":"ee62545eede9cb9cc3a509dc26daa158","title":"Вырвать сердце","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":219.22,"hi":{"duration":219.193,"bytes":8923065,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/06.mp3"},"lo":{"duration":219.22,"bytes":5414838,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/06.mp3"}},
-    {"uid":"MZD-07","trackVersion":"17068029fb3261554258550be92300b7","title":"Все там будем","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":237.096,"hi":{"duration":237.072,"bytes":9638422,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/07.mp3"},"lo":{"duration":237.096,"bytes":5844052,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/07.mp3"}},
-    {"uid":"MZD-08","trackVersion":"af8b34482423644a2ed4ecf2bbccb354","title":"Зачем цветы с корнями вырываем","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":229.248,"hi":{"duration":229.224,"bytes":9324928,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/08.mp3"},"lo":{"duration":229.248,"bytes":5656075,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/08.mp3"}},
-    {"uid":"MZD-09","trackVersion":"555394a3e4a296aa9f361688eab74470","title":"Память","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":219.115,"hi":{"duration":219.089,"bytes":8919334,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/09.mp3"},"lo":{"duration":219.115,"bytes":5412708,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/09.mp3"}},
-    {"uid":"MZD-10","trackVersion":"2b8fa85a010325f117dccf1c1cda803a","title":"Маша","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":295.968,"hi":{"duration":295.944,"bytes":11995033,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/10.mp3"},"lo":{"duration":295.968,"bytes":7258461,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/10.mp3"}},
-    {"uid":"MZD-11","trackVersion":"691e8ab68856bda8320be80ded3ab77f","title":"Остановись, Планета","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":216.816,"hi":{"duration":216.79,"bytes":8827673,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/11.mp3"},"lo":{"duration":216.816,"bytes":5357790,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/11.mp3"}},
-    {"uid":"MZD-12","trackVersion":"2cbe9f6467ce69e48b71804801a808f7","title":"Прости, я не фейк","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":171.984,"hi":{"duration":171.96,"bytes":7034096,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/12.mp3"},"lo":{"duration":171.984,"bytes":4281497,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/12.mp3"}},
-    {"uid":"MZD-13","trackVersion":"be30a5fb85830e363c3e63dccf6c3e97","title":"Оля у моря","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":215.876,"hi":{"duration":215.85,"bytes":8789932,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/13.mp3"},"lo":{"duration":215.876,"bytes":5335098,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/13.mp3"}},
-    {"uid":"MZD-14","trackVersion":"d12000edccfc09a5c25826feee36b11b","title":"Лови свой миг","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":222.407,"hi":{"duration":222.38,"bytes":9050773,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/14.mp3"},"lo":{"duration":222.407,"bytes":5491523,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/14.mp3"}},
-    {"uid":"MZD-15","trackVersion":"fae7d492c04f86d0d1829563d8f3b321","title":"Призрак","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":229.433,"hi":{"duration":229.407,"bytes":9331238,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/15.mp3"},"lo":{"duration":229.433,"bytes":5659619,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/15.mp3"}},
-    {"uid":"MZD-16","trackVersion":"cb560208eb5343138eb185676b69bcf3","title":"Между злом и добром","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":200.928,"hi":{"duration":200.904,"bytes":8190862,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/16.mp3"},"lo":{"duration":200.928,"bytes":4975300,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/16.mp3"}},
-    {"uid":"IVR-14","trackVersion":"b06dc8c0f3ec65ba6953a6c892266b16","title":"Кораблик","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":328.224,"hi":{"duration":328.2,"bytes":13277979,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/14.mp3"},"lo":{"duration":328.224,"bytes":8025620,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/14.mp3"}},
-    {"uid":"NVR-01","trackVersion":"b24fefbb576d569404e5d1431591d123","title":"Манифест","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":242.064,"hi":{"duration":242.04,"bytes":9834229,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/01.mp3"},"lo":{"duration":242.064,"bytes":5960135,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/01.mp3"}},
-    {"uid":"NVR-02","trackVersion":"38fafb34cf13e39b7ed27c42a34ac131","title":"Страх перемен","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":235.944,"hi":{"duration":235.92,"bytes":9586279,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/02.mp3"},"lo":{"duration":235.944,"bytes":5810461,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/02.mp3"}},
-    {"uid":"NVR-03","trackVersion":"86fd6944ba8dd8cad1aaf576f7ea03da","title":"Им всё равно","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":275.208,"hi":{"duration":275.184,"bytes":11157851,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/03.mp3"},"lo":{"duration":275.208,"bytes":6753663,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/03.mp3"}},
-    {"uid":"NVR-04","trackVersion":"5a54ba1caff252d13b1f63e5c45ca63f","title":"Дремлют дети","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":266.208,"hi":{"duration":266.184,"bytes":10798027,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/04.mp3"},"lo":{"duration":266.208,"bytes":6537861,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/04.mp3"}},
-    {"uid":"NVR-05","trackVersion":"a086cac9f87cb50f7a2b0e9c7f69da03","title":"Сквозь века","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":212.256,"hi":{"duration":212.232,"bytes":8640465,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/05.mp3"},"lo":{"duration":212.256,"bytes":5243418,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/05.mp3"}},
-    {"uid":"NVR-06","trackVersion":"41c6119df5bc4c934432e6e501612ebf","title":"Ромашка","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":212.784,"hi":{"duration":212.76,"bytes":8660995,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/06.mp3"},"lo":{"duration":212.784,"bytes":5255571,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/06.mp3"}},
-    {"uid":"NVR-07","trackVersion":"3c7ec0c795b7d79460e2bdcb2e7cd3a7","title":"От взмаха крыла","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":201.648,"hi":{"duration":201.624,"bytes":8216133,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/07.mp3"},"lo":{"duration":201.648,"bytes":4988837,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/07.mp3"}},
-    {"uid":"NVR-08","trackVersion":"261f27df187a2c3c4d8caa8d4bc9e2b5","title":"Геракл","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":257.088,"hi":{"duration":257.064,"bytes":10434249,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/08.mp3"},"lo":{"duration":257.088,"bytes":6319878,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/08.mp3"}},
-    {"uid":"NVR-09","trackVersion":"7929a734cd960dad153e33d30943d0c6","title":"Муха","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":219.576,"hi":{"duration":219.552,"bytes":8931765,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/09.mp3"},"lo":{"duration":219.576,"bytes":5417794,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/09.mp3"}},
-    {"uid":"NVR-10","trackVersion":"0073e6dc53759246d96075a623207172","title":"Хайп","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":219.528,"hi":{"duration":219.504,"bytes":8931387,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/10.mp3"},"lo":{"duration":219.528,"bytes":5417990,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/10.mp3"}},
-    {"uid":"NVR-11","trackVersion":"f1363bbb50593ab90989ce8975feec6b","title":"Злюка","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":184.536,"hi":{"duration":184.512,"bytes":7530689,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/11.mp3"},"lo":{"duration":184.536,"bytes":4577297,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/11.mp3"}},
-    {"uid":"NVR-12","trackVersion":"d47c395bea8954653f2be979cb39a59b","title":"Прыщик","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":161.736,"hi":{"duration":161.712,"bytes":6617885,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/12.mp3"},"lo":{"duration":161.736,"bytes":4029380,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/12.mp3"}},
-    {"uid":"NVR-13","trackVersion":"55c6964e5bd02ed3a557e3a0c56dc035","title":"ЗвёзДочка","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":208.584,"hi":{"duration":208.56,"bytes":8491895,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/13.mp3"},"lo":{"duration":208.584,"bytes":5153836,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/13.mp3"}},
-    {"uid":"NVR-15","trackVersion":"1218b172cc30217883633155394dbcb5","title":"Рецепт любви","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":307.368,"hi":{"duration":307.344,"bytes":12444359,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/15.mp3"},"lo":{"duration":307.368,"bytes":7525619,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/15.mp3"}},
-    {"uid":"NE-01","trackVersion":"1646f2760d6e031d3bcfaf13924184ed","title":"4145","album":"neizvestniy","albumTitle":"Неизвестный","duration":273.528,"hi":{"duration":273.528,"bytes":11048962,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio/01.mp3"},"lo":{"duration":273.528,"bytes":6669190,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio_low/01.mp3"}},
-    {"uid":"NE-02","trackVersion":"9de457bf39dfb1a04c0280724a825650","title":"А где-то там война","album":"neizvestniy","albumTitle":"Неизвестный","duration":247.92,"hi":{"duration":247.92,"bytes":10024152,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio/02.mp3"},"lo":{"duration":247.92,"bytes":6054626,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio_low/02.mp3"}},
-    {"uid":"NE-03","trackVersion":"a12dd6d5862bdbea17d1561734de596a","title":"Живи, Герой","album":"neizvestniy","albumTitle":"Неизвестный","duration":225.144,"hi":{"duration":225.144,"bytes":9113124,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio/03.mp3"},"lo":{"duration":225.144,"bytes":5507988,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio_low/03.mp3"}},
-    {"uid":"NE-04","trackVersion":"43905aa07dc81c6a283e0a667c7a36bf","title":"Путь к победе","album":"neizvestniy","albumTitle":"Неизвестный","duration":284.832,"hi":{"duration":284.832,"bytes":11500130,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio/04.mp3"},"lo":{"duration":284.832,"bytes":6940504,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio_low/04.mp3"}},
-    {"uid":"NE-05","trackVersion":"3bc7475b7fdf314077d51d2cb1b7f740","title":"Добро и Зло","album":"neizvestniy","albumTitle":"Неизвестный","duration":329.832,"hi":{"duration":329.832,"bytes":13301114,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio/05.mp3"},"lo":{"duration":329.832,"bytes":8020500,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio_low/05.mp3"}},
-    {"uid":"OS-01","trackVersion":"8ffe1347213278c710ccaa39d4d714a1","title":"Как Гермиона Грейнджер","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":251.616,"hi":{"duration":251.592,"bytes":10285623,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/01.mp3"},"lo":{"duration":251.616,"bytes":6258845,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/01.mp3"}},
-    {"uid":"OS-02","trackVersion":"d7aa280e48a743a1603b7a38f06e8955","title":"Трусливый Парень","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":236.016,"hi":{"duration":235.992,"bytes":9661499,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/02.mp3"},"lo":{"duration":236.016,"bytes":5884464,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/02.mp3"}},
-    {"uid":"OS-03","trackVersion":"e443ee28fc1286808590c6edeb4b8aae","title":"Заклинание Добра","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":255.048,"hi":{"duration":255.024,"bytes":10423599,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/03.mp3"},"lo":{"duration":255.048,"bytes":6341991,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/03.mp3"}},
-    {"uid":"OS-04","trackVersion":"a0b03406f7d47127fd27f943c3f8d47c","title":"Последний День","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":204.936,"hi":{"duration":204.912,"bytes":8417751,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/04.mp3"},"lo":{"duration":204.936,"bytes":5138064,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/04.mp3"}},
-    {"uid":"OS-05","trackVersion":"e87646c82e690d36167e287322ba4115","title":"Зазеркалье Души","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":232.776,"hi":{"duration":232.752,"bytes":9533093,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/05.mp3"},"lo":{"duration":232.776,"bytes":5807765,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/05.mp3"}},
-    {"uid":"OS-06","trackVersion":"20cceaee19dcd8093d256e48cc94270c","title":"Мумия","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":172.248,"hi":{"duration":172.224,"bytes":7110901,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/06.mp3"},"lo":{"duration":172.248,"bytes":4354154,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/06.mp3"}},
-    {"uid":"OS-07","trackVersion":"36fc2ff493c71a0156741c0e57155e9f","title":"Коварство","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":234.984,"hi":{"duration":234.96,"bytes":9620961,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/07.mp3"},"lo":{"duration":234.984,"bytes":5860371,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/07.mp3"}},
-    {"uid":"OS-08","trackVersion":"194778e30188fe345d720f956f9f6f8b","title":"Сумерки","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":294.024,"hi":{"duration":294,"bytes":11982557,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/08.mp3"},"lo":{"duration":294.024,"bytes":7277305,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/08.mp3"}},
-    {"uid":"OS-09","trackVersion":"1753a1c383b3bc49edcfc24e9a653a5e","title":"Лунный Круг","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":247.968,"hi":{"duration":247.944,"bytes":10139169,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/09.mp3"},"lo":{"duration":247.968,"bytes":6170967,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/09.mp3"}},
-    {"uid":"OS-10","trackVersion":"f297cedfbded3195fe76fcdf15f02e57","title":"Нити Судьбы","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":254.448,"hi":{"duration":254.424,"bytes":10399617,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/10.mp3"},"lo":{"duration":254.448,"bytes":6327573,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/10.mp3"}},
-    {"uid":"OS-11","trackVersion":"4b395ac66f44e86404c03a15eb7db097","title":"Две Души","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":259.416,"hi":{"duration":259.392,"bytes":10597383,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/11.mp3"},"lo":{"duration":259.416,"bytes":6445970,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/11.mp3"}},
-    {"uid":"OS-12","trackVersion":"28f5c0cb4142b1266cb33d62664f77d2","title":"Ветерок","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":184.248,"hi":{"duration":184.224,"bytes":7591063,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/12.mp3"},"lo":{"duration":184.248,"bytes":4642292,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/12.mp3"}},
-    {"uid":"OS-13","trackVersion":"9cb7e4946039cb7e56297144f7cc5127","title":"Уроки Музыки","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":230.856,"hi":{"duration":230.832,"bytes":9455929,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/13.mp3"},"lo":{"duration":230.856,"bytes":5761369,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/13.mp3"}},
-    {"uid":"OS-14","trackVersion":"c6818b65b653867ab06971eae78c399c","title":"Однажды в Сказке","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":212.016,"hi":{"duration":211.992,"bytes":8702871,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/14.mp3"},"lo":{"duration":212.016,"bytes":5309685,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/14.mp3"}},
-    {"uid":"OS-15","trackVersion":"1673b37fb863428b6f031b5049feb15c","title":"Снежинка","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":279.768,"hi":{"duration":279.744,"bytes":11413017,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/15.mp3"},"lo":{"duration":279.768,"bytes":6935814,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/15.mp3"}},
-    {"uid":"VS-01","trackVersion":"68f7fd47f433b38177a1a071b6ac3cf5","title":"Живой","album":"v-ssore","albumTitle":"В Ссоре","duration":332.28,"hi":{"duration":332.256,"bytes":13360786,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/01.mp3"},"lo":{"duration":332.28,"bytes":8043232,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/01.mp3"}},
-    {"uid":"VS-02","trackVersion":"38b82f28ac1e0e0c18976f04cb3daf9a","title":"Клаустрофобия","album":"v-ssore","albumTitle":"В Ссоре","duration":249.288,"hi":{"duration":249.264,"bytes":10040696,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/02.mp3"},"lo":{"duration":249.288,"bytes":6051040,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/02.mp3"}},
-    {"uid":"VS-03","trackVersion":"d5ca1ea3d3e1e15881b3b74569b67b79","title":"В ссоре","album":"v-ssore","albumTitle":"В Ссоре","duration":321.048,"hi":{"duration":321.024,"bytes":12911332,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/03.mp3"},"lo":{"duration":321.048,"bytes":7773474,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/03.mp3"}},
-    {"uid":"VS-04","trackVersion":"7bd630dd91e5473c1031885d5758c671","title":"Тише","album":"v-ssore","albumTitle":"В Ссоре","duration":325.656,"hi":{"duration":325.632,"bytes":13095886,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/04.mp3"},"lo":{"duration":325.656,"bytes":7884244,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/04.mp3"}},
-    {"uid":"VS-05","trackVersion":"559eaa725484aca33e992ffc00b00314","title":"Мирись","album":"v-ssore","albumTitle":"В Ссоре","duration":254.784,"hi":{"duration":254.76,"bytes":10259972,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/05.mp3"},"lo":{"duration":254.784,"bytes":6182454,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/05.mp3"}},
-    {"uid":"VS-06","trackVersion":"bc476c1ef41895fccc04f3d53b852226","title":"Monsieur Жор","album":"v-ssore","albumTitle":"В Ссоре","duration":306.36,"hi":{"duration":306.336,"bytes":12319664,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/06.mp3"},"lo":{"duration":306.36,"bytes":7417345,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/06.mp3"}},
-    {"uid":"VS-07","trackVersion":"4d0508b5c30b951276f0c115536e9538","title":"Закатай губу","album":"v-ssore","albumTitle":"В Ссоре","duration":335.856,"hi":{"duration":335.832,"bytes":13504026,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/07.mp3"},"lo":{"duration":335.856,"bytes":8129192,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/07.mp3"}},
-    {"uid":"VS-08","trackVersion":"3a3a7146d3e232af73fb8907f88e34e5","title":"Царевна","album":"v-ssore","albumTitle":"В Ссоре","duration":421.056,"hi":{"duration":421.032,"bytes":16907608,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/08.mp3"},"lo":{"duration":421.056,"bytes":10170115,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/08.mp3"}},
-    {"uid":"VS-09","trackVersion":"0b845cd0f955ae59e34e4425faea1120","title":"Печаль","album":"v-ssore","albumTitle":"В Ссоре","duration":303.024,"hi":{"duration":303,"bytes":12186212,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/09.mp3"},"lo":{"duration":303.024,"bytes":7337278,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/09.mp3"}},
-    {"uid":"VS-10","trackVersion":"1823a23fdbeb1b68e10dfa01d02221f0","title":"Любовь и Ненависть","album":"v-ssore","albumTitle":"В Ссоре","duration":383.88,"hi":{"duration":383.856,"bytes":15424894,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/10.mp3"},"lo":{"duration":383.88,"bytes":9281753,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/10.mp3"}}
+    {"uid":"BI-01","trackVersion":"2f295c64196f1803b9da629e56422e73","title":"Облачно","album":"byt-igrushkoy","albumTitle":"Быть Игрушкой","duration":262.992,"hi":{"duration":262.968,"bytes":10592823,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio/01.mp3"},"lo":{"duration":262.992,"bytes":6383401,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio_low/01.mp3"}},
+    {"uid":"BI-02","trackVersion":"75e065621d0ae3b3c205b83531b06b6a","title":"Сотри мою память","album":"byt-igrushkoy","albumTitle":"Быть Игрушкой","duration":269.64,"hi":{"duration":269.616,"bytes":10857604,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio/02.mp3"},"lo":{"duration":269.64,"bytes":6542025,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio_low/02.mp3"}},
+    {"uid":"BI-03","trackVersion":"193d0550a33625521b0df2366f04ca6a","title":"Быть игрушкой","album":"byt-igrushkoy","albumTitle":"Быть Игрушкой","duration":289.248,"hi":{"duration":289.224,"bytes":11643216,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio/03.mp3"},"lo":{"duration":289.248,"bytes":7013805,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio_low/03.mp3"}},
+    {"uid":"BI-04","trackVersion":"a4938b2e410521d19958f8ad425d84ca","title":"Стул","album":"byt-igrushkoy","albumTitle":"Быть Игрушкой","duration":257.376,"hi":{"duration":257.352,"bytes":10367388,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio/04.mp3"},"lo":{"duration":257.376,"bytes":6248031,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio_low/04.mp3"}},
+    {"uid":"BI-05","trackVersion":"283fe336d393e36e0d977c37b1c4b89d","title":"Я же свечку не держал","album":"byt-igrushkoy","albumTitle":"Быть Игрушкой","duration":229.08,"hi":{"duration":229.056,"bytes":9235310,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio/05.mp3"},"lo":{"duration":229.08,"bytes":5568702,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio_low/05.mp3"}},
+    {"uid":"BI-06","trackVersion":"50b63645bf93eb74a8dafed3a67a7684","title":"Камень, ножницы, бумага","album":"byt-igrushkoy","albumTitle":"Быть Игрушкой","duration":284.256,"hi":{"duration":284.232,"bytes":11443176,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio/06.mp3"},"lo":{"duration":284.256,"bytes":6893656,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio_low/06.mp3"}},
+    {"uid":"BI-07","trackVersion":"d675504b8944f4fe349fa5b599c714e1","title":"Не о чём","album":"byt-igrushkoy","albumTitle":"Быть Игрушкой","duration":175.944,"hi":{"duration":175.92,"bytes":7109494,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio/07.mp3"},"lo":{"duration":175.944,"bytes":4293107,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio_low/07.mp3"}},
+    {"uid":"BI-08","trackVersion":"d4b0daeba2159354e165532c6140f430","title":"Удача против неудачи","album":"byt-igrushkoy","albumTitle":"Быть Игрушкой","duration":340.848,"hi":{"duration":340.824,"bytes":13702582,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio/08.mp3"},"lo":{"duration":340.848,"bytes":8248120,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio_low/08.mp3"}},
+    {"uid":"BI-09","trackVersion":"aac6cae378d9bcb7d5dd516386fafb32","title":"Баю-бай","album":"byt-igrushkoy","albumTitle":"Быть Игрушкой","duration":243.6,"hi":{"duration":243.576,"bytes":9816100,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio/09.mp3"},"lo":{"duration":243.6,"bytes":5917196,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio_low/09.mp3"}},
+    {"uid":"BI-10","trackVersion":"0d14756dab056052c8096bb3d01a9dea","title":"Не порть нам игру","album":"byt-igrushkoy","albumTitle":"Быть Игрушкой","duration":299.64,"hi":{"duration":299.616,"bytes":12058978,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio/10.mp3"},"lo":{"duration":299.64,"bytes":7263309,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/byt-igrushkoy/audio_low/10.mp3"}},
+    {"uid":"GD-01","trackVersion":"7f6453e946c3e5e7d34e8c55cd2bd29a","title":"Волна","album":"golos-dushi","albumTitle":"Голос Души","duration":217.032,"hi":{"duration":217.008,"bytes":8875762,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/01.mp3"},"lo":{"duration":217.032,"bytes":5401883,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/01.mp3"}},
+    {"uid":"GD-02","trackVersion":"4371ce918a07f99644aa7a2dc97b5515","title":"Цена Счастья","album":"golos-dushi","albumTitle":"Голос Души","duration":249.024,"hi":{"duration":249,"bytes":10155674,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/02.mp3"},"lo":{"duration":249.024,"bytes":6169904,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/02.mp3"}},
+    {"uid":"GD-03","trackVersion":"b652434332cc00bffc51317f028cc3d8","title":"Гадкая","album":"golos-dushi","albumTitle":"Голос Души","duration":258.384,"hi":{"duration":258.36,"bytes":10529486,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/03.mp3"},"lo":{"duration":258.384,"bytes":6393987,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/03.mp3"}},
+    {"uid":"GD-04","trackVersion":"254bc77886a05102ccffbe7f07006d44","title":"Голос Души","album":"golos-dushi","albumTitle":"Голос Души","duration":316.056,"hi":{"duration":316.032,"bytes":12838006,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/04.mp3"},"lo":{"duration":316.056,"bytes":7779565,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/04.mp3"}},
+    {"uid":"GD-05","trackVersion":"ad90e1284669ef8961ccee32ef2e9f68","title":"Ангел","album":"golos-dushi","albumTitle":"Голос Души","duration":271.032,"hi":{"duration":271.008,"bytes":11036102,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/05.mp3"},"lo":{"duration":271.032,"bytes":6698163,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/05.mp3"}},
+    {"uid":"GD-06","trackVersion":"8cdcd372f5944fc481e806201e84efa0","title":"Завтра Настанет Всегда","album":"golos-dushi","albumTitle":"Голос Души","duration":207.912,"hi":{"duration":207.888,"bytes":8509860,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/06.mp3"},"lo":{"duration":207.912,"bytes":5182021,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/06.mp3"}},
+    {"uid":"GD-07","trackVersion":"cc7b848f2ce7c60a00aa00fa8a142096","title":"Упала Слеза","album":"golos-dushi","albumTitle":"Голос Души","duration":288.36,"hi":{"duration":288.336,"bytes":11730128,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/07.mp3"},"lo":{"duration":288.36,"bytes":7114864,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/07.mp3"}},
+    {"uid":"GD-08","trackVersion":"5fc570ed97c5f7c3c5700fbd23d5bdd9","title":"Путеводная Звезда","album":"golos-dushi","albumTitle":"Голос Души","duration":232.032,"hi":{"duration":232.008,"bytes":9476076,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/08.mp3"},"lo":{"duration":232.032,"bytes":5762154,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/08.mp3"}},
+    {"uid":"GD-09","trackVersion":"c307242535ad2eae34d52f2c1f0e56cb","title":"Мелодии Дождей","album":"golos-dushi","albumTitle":"Голос Души","duration":226.824,"hi":{"duration":226.8,"bytes":9266276,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/09.mp3"},"lo":{"duration":226.824,"bytes":5635855,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/09.mp3"}},
+    {"uid":"GD-10","trackVersion":"2e4c7351fe1a074d281ccf08e83e5b86","title":"Прекрасная Ложь","album":"golos-dushi","albumTitle":"Голос Души","duration":263.832,"hi":{"duration":263.808,"bytes":10746954,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/10.mp3"},"lo":{"duration":263.832,"bytes":6524344,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/10.mp3"}},
+    {"uid":"GD-11","trackVersion":"0498b3538a542df0f7504f0ce1f9abf6","title":"Одиночество","album":"golos-dushi","albumTitle":"Голос Души","duration":337.944,"hi":{"duration":337.92,"bytes":13712424,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/11.mp3"},"lo":{"duration":337.944,"bytes":8303925,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/11.mp3"}},
+    {"uid":"GD-12","trackVersion":"2e01baaf5223b6045d708b4d8d66d974","title":"Колыбельная","album":"golos-dushi","albumTitle":"Голос Души","duration":228.024,"hi":{"duration":228,"bytes":9314048,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/12.mp3"},"lo":{"duration":228.024,"bytes":5664429,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/12.mp3"}},
+    {"uid":"GD-13","trackVersion":"6ca6c5252eb217a39573aef5f8780999","title":"Улыбка Весны","album":"golos-dushi","albumTitle":"Голос Души","duration":251.952,"hi":{"duration":251.928,"bytes":10271512,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/13.mp3"},"lo":{"duration":251.952,"bytes":6239026,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/13.mp3"}},
+    {"uid":"GD-14","trackVersion":"b1b680e1fe5bbb8a8a8a9c3acf34f5cf","title":"Лёд","album":"golos-dushi","albumTitle":"Голос Души","duration":254.832,"hi":{"duration":254.808,"bytes":10387828,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio/14.mp3"},"lo":{"duration":254.832,"bytes":6309115,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/golos-dushi/audio_low/14.mp3"}},
+    {"uid":"KREV-01","trackVersion":"7b51ec23e149d7c455f7206e2e644e75","title":"Упала Слеза","album":"krevetochka","albumTitle":"КРЕВЕツTOCHKA","duration":264.864,"hi":{"duration":264.84,"bytes":10727831,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/krevetochka/audio/01.mp3"},"lo":{"duration":264.864,"bytes":6489140,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/krevetochka/audio_low/01.mp3"}},
+    {"uid":"KREV-02","trackVersion":"048fa8a689da11bf61164ed39e32d9fa","title":"Принц","album":"krevetochka","albumTitle":"КРЕВЕツTOCHKA","duration":211.464,"hi":{"duration":211.44,"bytes":8591819,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/krevetochka/audio/02.mp3"},"lo":{"duration":211.464,"bytes":5207529,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/krevetochka/audio_low/02.mp3"}},
+    {"uid":"MZD-01","trackVersion":"e211eeb976ead6b95df47421b6100598","title":"Рулетка","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":210.233,"hi":{"duration":210.207,"bytes":8565497,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/01.mp3"},"lo":{"duration":210.233,"bytes":5200551,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/01.mp3"}},
+    {"uid":"MZD-02","trackVersion":"ee5da9a86525b071ec0e5d76e7f23608","title":"Дыхание 24/7","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":248.952,"hi":{"duration":248.928,"bytes":10114026,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/02.mp3"},"lo":{"duration":248.952,"bytes":6129537,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/02.mp3"}},
+    {"uid":"MZD-03","trackVersion":"b37dd22eeb53ceaf7c6487b48cffd0ea","title":"Витрина разбита","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":224.287,"hi":{"duration":224.261,"bytes":9127294,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/03.mp3"},"lo":{"duration":224.287,"bytes":5537495,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/03.mp3"}},
+    {"uid":"MZD-04","trackVersion":"a7fa03a36c65bfa4a09505389a6b40a9","title":"Кошки-мышки","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":220.44,"hi":{"duration":220.416,"bytes":8973414,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/04.mp3"},"lo":{"duration":220.44,"bytes":5445127,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/04.mp3"}},
+    {"uid":"MZD-05","trackVersion":"cdf5e3d775d3a7a5462a814816d04bfc","title":"Всё включено","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":208.144,"hi":{"duration":208.118,"bytes":8481332,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/05.mp3"},"lo":{"duration":208.144,"bytes":5149866,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/05.mp3"}},
+    {"uid":"MZD-06","trackVersion":"c3c09d71286f7ca1ed3bcc89c4690c32","title":"Вырвать сердце","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":219.193,"hi":{"duration":219.167,"bytes":8923065,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/06.mp3"},"lo":{"duration":219.193,"bytes":5414838,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/06.mp3"}},
+    {"uid":"MZD-07","trackVersion":"20e077092ffd35389b1e502598a31fe3","title":"Все там будем","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":237.072,"hi":{"duration":237.048,"bytes":9638422,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/07.mp3"},"lo":{"duration":237.072,"bytes":5844052,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/07.mp3"}},
+    {"uid":"MZD-08","trackVersion":"5ba27172d0832ec8c5176799ed9a7a85","title":"Зачем цветы с корнями вырываем","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":229.224,"hi":{"duration":229.2,"bytes":9324928,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/08.mp3"},"lo":{"duration":229.224,"bytes":5656075,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/08.mp3"}},
+    {"uid":"MZD-09","trackVersion":"00ced38c3551a55bba3a6040467bf4c8","title":"Память","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":219.089,"hi":{"duration":219.063,"bytes":8919334,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/09.mp3"},"lo":{"duration":219.089,"bytes":5412708,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/09.mp3"}},
+    {"uid":"MZD-10","trackVersion":"fc4722b29546e008e771b0cd2a5d846f","title":"Маша","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":295.944,"hi":{"duration":295.92,"bytes":11995033,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/10.mp3"},"lo":{"duration":295.944,"bytes":7258461,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/10.mp3"}},
+    {"uid":"MZD-11","trackVersion":"037519be24978114d809dad6e5f17914","title":"Остановись, Планета","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":216.79,"hi":{"duration":216.764,"bytes":8827673,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/11.mp3"},"lo":{"duration":216.79,"bytes":5357790,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/11.mp3"}},
+    {"uid":"MZD-12","trackVersion":"5fda0260c932c30b83329587682d4308","title":"Прости, я не фейк","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":171.96,"hi":{"duration":171.936,"bytes":7034096,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/12.mp3"},"lo":{"duration":171.96,"bytes":4281497,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/12.mp3"}},
+    {"uid":"MZD-13","trackVersion":"f73c9fdeafad8ec6e1ef3bce1fe3fbcc","title":"Оля у моря","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":215.85,"hi":{"duration":215.824,"bytes":8789932,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/13.mp3"},"lo":{"duration":215.85,"bytes":5335098,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/13.mp3"}},
+    {"uid":"MZD-14","trackVersion":"eb79bfdb8e827032c1dee01f7e4e2856","title":"Лови свой миг","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":222.38,"hi":{"duration":222.354,"bytes":9050773,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/14.mp3"},"lo":{"duration":222.38,"bytes":5491523,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/14.mp3"}},
+    {"uid":"MZD-15","trackVersion":"81a88c96d5b4796326907c8328e75429","title":"Призрак","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":229.407,"hi":{"duration":229.381,"bytes":9331238,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/15.mp3"},"lo":{"duration":229.407,"bytes":5659619,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/15.mp3"}},
+    {"uid":"MZD-16","trackVersion":"40d5c2996c51aa0f75509aaf0f357c35","title":"Между злом и добром","album":"mezhdu-zlom-i-dobrom","albumTitle":"Между Злом и Добром","duration":200.904,"hi":{"duration":200.88,"bytes":8190862,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio/16.mp3"},"lo":{"duration":200.904,"bytes":4975300,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/mezhdu-zlom-i-dobrom/audio_low/16.mp3"}},
+    {"uid":"IVR-14","trackVersion":"71abcb66d2c0fad065edd5b75a806cb0","title":"Кораблик","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":328.2,"hi":{"duration":328.176,"bytes":13277979,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/14.mp3"},"lo":{"duration":328.2,"bytes":8025620,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/14.mp3"}},
+    {"uid":"NVR-01","trackVersion":"66dcabf61adf73db810fd28c43e1fe1d","title":"Манифест","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":242.04,"hi":{"duration":242.016,"bytes":9834229,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/01.mp3"},"lo":{"duration":242.04,"bytes":5960135,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/01.mp3"}},
+    {"uid":"NVR-02","trackVersion":"02dba169454eebed8abee8ee3bd4793f","title":"Страх перемен","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":235.92,"hi":{"duration":235.896,"bytes":9586279,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/02.mp3"},"lo":{"duration":235.92,"bytes":5810461,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/02.mp3"}},
+    {"uid":"NVR-03","trackVersion":"1ef3f38f46dfabd689b55ad8e4758807","title":"Им всё равно","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":275.184,"hi":{"duration":275.16,"bytes":11157851,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/03.mp3"},"lo":{"duration":275.184,"bytes":6753663,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/03.mp3"}},
+    {"uid":"NVR-04","trackVersion":"23eec0ce72a682ddade3a0f5423f4082","title":"Дремлют дети","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":266.184,"hi":{"duration":266.16,"bytes":10798027,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/04.mp3"},"lo":{"duration":266.184,"bytes":6537861,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/04.mp3"}},
+    {"uid":"NVR-05","trackVersion":"fe96fd932bf73931a0139deceb0c62cc","title":"Сквозь века","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":212.232,"hi":{"duration":212.208,"bytes":8640465,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/05.mp3"},"lo":{"duration":212.232,"bytes":5243418,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/05.mp3"}},
+    {"uid":"NVR-06","trackVersion":"62b0bee3d6c18a2f351c2ea16d78eb3d","title":"Ромашка","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":212.76,"hi":{"duration":212.736,"bytes":8660995,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/06.mp3"},"lo":{"duration":212.76,"bytes":5255571,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/06.mp3"}},
+    {"uid":"NVR-07","trackVersion":"c76231d163fa698d96e3aeb4305cf91b","title":"От взмаха крыла","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":201.624,"hi":{"duration":201.6,"bytes":8216133,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/07.mp3"},"lo":{"duration":201.624,"bytes":4988837,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/07.mp3"}},
+    {"uid":"NVR-08","trackVersion":"4b749cc714154ab8460d16cf4facc7f5","title":"Геракл","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":257.064,"hi":{"duration":257.04,"bytes":10434249,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/08.mp3"},"lo":{"duration":257.064,"bytes":6319878,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/08.mp3"}},
+    {"uid":"NVR-09","trackVersion":"70657a20896aff32a4f2533cdc01b733","title":"Муха","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":219.552,"hi":{"duration":219.528,"bytes":8931765,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/09.mp3"},"lo":{"duration":219.552,"bytes":5417794,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/09.mp3"}},
+    {"uid":"NVR-10","trackVersion":"9019be83c0f0107d870a712eadc404e3","title":"Хайп","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":219.504,"hi":{"duration":219.48,"bytes":8931387,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/10.mp3"},"lo":{"duration":219.504,"bytes":5417990,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/10.mp3"}},
+    {"uid":"NVR-11","trackVersion":"09d6fa83ac9c6efdebfaf10bbb52823a","title":"Злюка","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":184.512,"hi":{"duration":184.488,"bytes":7530689,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/11.mp3"},"lo":{"duration":184.512,"bytes":4577297,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/11.mp3"}},
+    {"uid":"NVR-12","trackVersion":"429269575505fee814d4ffa4ac568b42","title":"Прыщик","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":161.712,"hi":{"duration":161.688,"bytes":6617885,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/12.mp3"},"lo":{"duration":161.712,"bytes":4029380,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/12.mp3"}},
+    {"uid":"NVR-13","trackVersion":"6afb4bf08bb41841045a244e908d1804","title":"ЗвёзДочка","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":208.56,"hi":{"duration":208.536,"bytes":8491895,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/13.mp3"},"lo":{"duration":208.56,"bytes":5153836,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/13.mp3"}},
+    {"uid":"NVR-15","trackVersion":"f3930d0bb1581360aefe793e7b966609","title":"Рецепт любви","album":"ne-vse-ravno","albumTitle":"Не всё равно","duration":307.344,"hi":{"duration":307.32,"bytes":12444359,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio/15.mp3"},"lo":{"duration":307.344,"bytes":7525619,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/ne-vse-ravno/audio_low/15.mp3"}},
+    {"uid":"NE-01","trackVersion":"556b40837a92a8d9af27c4b0dd6c70d6","title":"4145","album":"neizvestniy","albumTitle":"Неизвестный","duration":273.504,"hi":{"duration":273.504,"bytes":11048962,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio/01.mp3"},"lo":{"duration":273.504,"bytes":6669190,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio_low/01.mp3"}},
+    {"uid":"NE-02","trackVersion":"6290db07a8fffb41d414ddb1f691ee4d","title":"А где-то там война","album":"neizvestniy","albumTitle":"Неизвестный","duration":247.896,"hi":{"duration":247.896,"bytes":10024152,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio/02.mp3"},"lo":{"duration":247.896,"bytes":6054626,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio_low/02.mp3"}},
+    {"uid":"NE-03","trackVersion":"7a8992bc90d54f9f3a167a8b10041199","title":"Живи, Герой","album":"neizvestniy","albumTitle":"Неизвестный","duration":225.12,"hi":{"duration":225.12,"bytes":9113124,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio/03.mp3"},"lo":{"duration":225.12,"bytes":5507988,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio_low/03.mp3"}},
+    {"uid":"NE-04","trackVersion":"f53dc626d6af398f62a491e7b7b5f6fe","title":"Путь к победе","album":"neizvestniy","albumTitle":"Неизвестный","duration":284.808,"hi":{"duration":284.808,"bytes":11500130,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio/04.mp3"},"lo":{"duration":284.808,"bytes":6940504,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio_low/04.mp3"}},
+    {"uid":"NE-05","trackVersion":"d872ee8c46a59e663739930405d2a2d5","title":"Добро и Зло","album":"neizvestniy","albumTitle":"Неизвестный","duration":329.808,"hi":{"duration":329.808,"bytes":13301114,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio/05.mp3"},"lo":{"duration":329.808,"bytes":8020500,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/neizvestniy/audio_low/05.mp3"}},
+    {"uid":"OS-01","trackVersion":"65a57b9e3d1f1ef0f571af7c3ee50989","title":"Как Гермиона Грейнджер","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":251.592,"hi":{"duration":251.568,"bytes":10285623,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/01.mp3"},"lo":{"duration":251.592,"bytes":6258845,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/01.mp3"}},
+    {"uid":"OS-02","trackVersion":"0fc975ed02cc59de83225f0099b71b73","title":"Трусливый Парень","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":235.992,"hi":{"duration":235.968,"bytes":9661499,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/02.mp3"},"lo":{"duration":235.992,"bytes":5884464,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/02.mp3"}},
+    {"uid":"OS-03","trackVersion":"044a7439ffa99f0c366557a7687ccf30","title":"Заклинание Добра","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":255.024,"hi":{"duration":255,"bytes":10423599,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/03.mp3"},"lo":{"duration":255.024,"bytes":6341991,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/03.mp3"}},
+    {"uid":"OS-04","trackVersion":"93ee858c6c9c1a2bf0656acae655da34","title":"Последний День","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":204.912,"hi":{"duration":204.888,"bytes":8417751,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/04.mp3"},"lo":{"duration":204.912,"bytes":5138064,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/04.mp3"}},
+    {"uid":"OS-05","trackVersion":"6f39a1c548efd549478dc3c442ae3f4a","title":"Зазеркалье Души","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":232.752,"hi":{"duration":232.728,"bytes":9533093,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/05.mp3"},"lo":{"duration":232.752,"bytes":5807765,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/05.mp3"}},
+    {"uid":"OS-06","trackVersion":"477eaf94607fed9a21bd7306ce69bb9a","title":"Мумия","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":172.224,"hi":{"duration":172.2,"bytes":7110901,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/06.mp3"},"lo":{"duration":172.224,"bytes":4354154,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/06.mp3"}},
+    {"uid":"OS-07","trackVersion":"1bb128138aee258cdb68ee4c09210518","title":"Коварство","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":234.96,"hi":{"duration":234.936,"bytes":9620961,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/07.mp3"},"lo":{"duration":234.96,"bytes":5860371,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/07.mp3"}},
+    {"uid":"OS-08","trackVersion":"a2955ea2abda190a7aa4a774b28678a9","title":"Сумерки","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":294,"hi":{"duration":293.976,"bytes":11982557,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/08.mp3"},"lo":{"duration":294,"bytes":7277305,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/08.mp3"}},
+    {"uid":"OS-09","trackVersion":"b84fa1dc908149c87a9dd94647e0a4cd","title":"Лунный Круг","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":247.944,"hi":{"duration":247.92,"bytes":10139169,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/09.mp3"},"lo":{"duration":247.944,"bytes":6170967,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/09.mp3"}},
+    {"uid":"OS-10","trackVersion":"ccfa7ad39977b5597ab7621291ba1426","title":"Нити Судьбы","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":254.424,"hi":{"duration":254.4,"bytes":10399617,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/10.mp3"},"lo":{"duration":254.424,"bytes":6327573,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/10.mp3"}},
+    {"uid":"OS-11","trackVersion":"5f32dd7cecf59b8796ba361993107b92","title":"Две Души","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":259.392,"hi":{"duration":259.368,"bytes":10597383,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/11.mp3"},"lo":{"duration":259.392,"bytes":6445970,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/11.mp3"}},
+    {"uid":"OS-12","trackVersion":"9e3b4da877231b26a7a2b9a15cda340b","title":"Ветерок","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":184.224,"hi":{"duration":184.2,"bytes":7591063,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/12.mp3"},"lo":{"duration":184.224,"bytes":4642292,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/12.mp3"}},
+    {"uid":"OS-13","trackVersion":"57413bb84ac86351c47fc8609ce6c313","title":"Уроки Музыки","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":230.832,"hi":{"duration":230.808,"bytes":9455929,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/13.mp3"},"lo":{"duration":230.832,"bytes":5761369,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/13.mp3"}},
+    {"uid":"OS-14","trackVersion":"45831588df445b39725ad567715b8241","title":"Однажды в Сказке","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":211.992,"hi":{"duration":211.968,"bytes":8702871,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/14.mp3"},"lo":{"duration":211.992,"bytes":5309685,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/14.mp3"}},
+    {"uid":"OS-15","trackVersion":"74056fca213081d9d7d6891aa52ace64","title":"Снежинка","album":"odnazhdy-v-skazke","albumTitle":"Однажды в Сказке","duration":279.744,"hi":{"duration":279.72,"bytes":11413017,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio/15.mp3"},"lo":{"duration":279.744,"bytes":6935814,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/odnazhdy-v-skazke/audio_low/15.mp3"}},
+    {"uid":"VS-01","trackVersion":"94df8f6b4487d2f42686bdac6b15772a","title":"Живой","album":"v-ssore","albumTitle":"В Ссоре","duration":332.256,"hi":{"duration":332.232,"bytes":13360786,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/01.mp3"},"lo":{"duration":332.256,"bytes":8043232,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/01.mp3"}},
+    {"uid":"VS-02","trackVersion":"79dcdca85139176b4839ef52cf89f951","title":"Клаустрофобия","album":"v-ssore","albumTitle":"В Ссоре","duration":249.264,"hi":{"duration":249.24,"bytes":10040696,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/02.mp3"},"lo":{"duration":249.264,"bytes":6051040,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/02.mp3"}},
+    {"uid":"VS-03","trackVersion":"7d18a92110a1e6fd1da903c1f70dd18b","title":"В ссоре","album":"v-ssore","albumTitle":"В Ссоре","duration":321.024,"hi":{"duration":321,"bytes":12911332,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/03.mp3"},"lo":{"duration":321.024,"bytes":7773474,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/03.mp3"}},
+    {"uid":"VS-04","trackVersion":"c4acb97cbf87688a41eadb796e516e3a","title":"Тише","album":"v-ssore","albumTitle":"В Ссоре","duration":325.632,"hi":{"duration":325.608,"bytes":13095886,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/04.mp3"},"lo":{"duration":325.632,"bytes":7884244,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/04.mp3"}},
+    {"uid":"VS-05","trackVersion":"1d6e9957100726a7fc671d01c2e91bda","title":"Мирись","album":"v-ssore","albumTitle":"В Ссоре","duration":254.76,"hi":{"duration":254.736,"bytes":10259972,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/05.mp3"},"lo":{"duration":254.76,"bytes":6182454,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/05.mp3"}},
+    {"uid":"VS-06","trackVersion":"c8c5f54458b2ff917999b6ccb03b9183","title":"Monsieur Жор","album":"v-ssore","albumTitle":"В Ссоре","duration":306.336,"hi":{"duration":306.312,"bytes":12319664,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/06.mp3"},"lo":{"duration":306.336,"bytes":7417345,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/06.mp3"}},
+    {"uid":"VS-07","trackVersion":"a811de1bc9ce59e1698b865618a26e41","title":"Закатай губу","album":"v-ssore","albumTitle":"В Ссоре","duration":335.832,"hi":{"duration":335.808,"bytes":13504026,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/07.mp3"},"lo":{"duration":335.832,"bytes":8129192,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/07.mp3"}},
+    {"uid":"VS-08","trackVersion":"a51cdc58bbb37fff19dbef6831f8bb24","title":"Царевна","album":"v-ssore","albumTitle":"В Ссоре","duration":421.032,"hi":{"duration":421.008,"bytes":16907608,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/08.mp3"},"lo":{"duration":421.032,"bytes":10170115,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/08.mp3"}},
+    {"uid":"VS-09","trackVersion":"75e358ad573951dbeb56e7180b49c4de","title":"Печаль","album":"v-ssore","albumTitle":"В Ссоре","duration":303,"hi":{"duration":302.976,"bytes":12186212,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/09.mp3"},"lo":{"duration":303,"bytes":7337278,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/09.mp3"}},
+    {"uid":"VS-10","trackVersion":"e5ebf08055339829723c86cfc41e4930","title":"Любовь и Ненависть","album":"v-ssore","albumTitle":"В Ссоре","duration":383.856,"hi":{"duration":383.832,"bytes":15424894,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio/10.mp3"},"lo":{"duration":383.856,"bytes":9281753,"url":"https://storage.yandexcloud.net/vi3na1bita/albums/v-ssore/audio_low/10.mp3"}}
   ]
 }
 
@@ -31478,6 +31585,17 @@ body:has(.shards-view) #cover-wrap{display:none!important}
 .shards-achievement-progress i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#ff3159,#ffd45a)}
 .shards-empty,.shards-loading{display:grid;gap:8px;padding:28px 18px;border-radius:18px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.07);color:#9db7dd;text-align:center;font-size:13px;line-height:1.45}
 .shards-empty b{color:#fff;font-size:15px}
+
+.shards-product:disabled{cursor:default;opacity:.65}
+.shards-product:focus-visible,.shards-refund-row button:focus-visible{outline:2px solid #ffd45a;outline-offset:3px}
+.shards-history-heading,.shards-refund-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.shards-refund-row{padding:12px;border:1px solid rgba(70,230,165,.26);border-radius:15px;background:rgba(70,230,165,.06);color:#eaf2ff}
+.shards-refund-row small{display:block;margin-top:4px;color:#9db7dd;font-size:11px}
+.shards-history{display:grid;gap:8px;list-style:none;padding:0;margin:0;max-height:440px;overflow:auto;overscroll-behavior:contain}
+.shards-history-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px;border-radius:15px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07)}
+.shards-history-row>div{min-width:0}.shards-history-row b{color:#eaf2ff;font-size:12px}.shards-history-row small{display:block;margin-top:4px;color:#8ea8cc;font-size:10px;overflow-wrap:anywhere}
+.shards-history-row strong{flex-shrink:0;color:#ffd45a;font-size:12px}.shards-operation-id{font-family:monospace}
+@media(max-width:400px){.shards-history-row{align-items:flex-start}.shards-history-row strong{max-width:100px;text-align:right}.shards-history-heading button{width:100%}}
 
 //=================================================
 // FILE: /styles/showcase.css
