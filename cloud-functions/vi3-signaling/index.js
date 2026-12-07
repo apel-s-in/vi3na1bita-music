@@ -1429,10 +1429,12 @@ async function requirePlaybackFence(event, body, options = {}) {
   if (!row) throw new Error('playback_grant_required');
   return { ...assertPlaybackFenceState(payload(row), auth, body, options), auth, row };
 }
-async function renewPlaybackFence(auth, body, position) {
+async function renewPlaybackFence(auth, body, position, initialRow = null) {
   const key = playbackStateKey(auth.playerId);
   for (let attempt = 0; attempt < 10; attempt++) {
-    const row = await kvGet(key);
+    // Reuse only this request's checked row for the first CAS. On conflict,
+    // read again and revalidate ownership; never cache across requests.
+    const row = attempt === 0 && initialRow?.pk === key ? initialRow : await kvGet(key);
     if (!row) throw new Error('playback_grant_required');
     const checked = assertPlaybackFenceState(payload(row), auth, body);
     const at = now();
@@ -4819,7 +4821,7 @@ async function actionListenSessionHeartbeat(event, body) {
     if (!(await kvCompareAndPut({ row, type: 'listenActive', owner: playerId, expiresAt: now() + LISTEN_ACTIVE_RETENTION_MS, data: observation.session }))) {
       continue;
     }
-    const playback = await renewPlaybackFence(fenced.auth, body, observation.session.lastPosition);
+    const playback = await renewPlaybackFence(fenced.auth, body, observation.session.lastPosition, fenced.row);
     const appliedTime = await applyVerifiedListenTimeProgress(observation.session);
     const previousTotalSec = Math.floor(appliedTime.previousTotalListenMs / 1000);
     const currentTotalSec = appliedTime.progress.totalSec;
