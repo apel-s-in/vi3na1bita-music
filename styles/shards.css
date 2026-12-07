@@ -30,3 +30,14 @@ body:has(.shards-view) #cover-wrap{display:none!important}
 .shards-achievement-progress i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#ff3159,#ffd45a)}
 .shards-empty,.shards-loading{display:grid;gap:8px;padding:28px 18px;border-radius:18px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.07);color:#9db7dd;text-align:center;font-size:13px;line-height:1.45}
 .shards-empty b{color:#fff;font-size:15px}
+
+.shards-product:disabled{cursor:default;opacity:.65}
+.shards-product:focus-visible,.shards-refund-row button:focus-visible{outline:2px solid #ffd45a;outline-offset:3px}
+.shards-history-heading,.shards-refund-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.shards-refund-row{padding:12px;border:1px solid rgba(70,230,165,.26);border-radius:15px;background:rgba(70,230,165,.06);color:#eaf2ff}
+.shards-refund-row small{display:block;margin-top:4px;color:#9db7dd;font-size:11px}
+.shards-history{display:grid;gap:8px;list-style:none;padding:0;margin:0;max-height:440px;overflow:auto;overscroll-behavior:contain}
+.shards-history-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px;border-radius:15px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07)}
+.shards-history-row>div{min-width:0}.shards-history-row b{color:#eaf2ff;font-size:12px}.shards-history-row small{display:block;margin-top:4px;color:#8ea8cc;font-size:10px;overflow-wrap:anywhere}
+.shards-history-row strong{flex-shrink:0;color:#ffd45a;font-size:12px}.shards-operation-id{font-family:monospace}
+@media(max-width:400px){.shards-history-row{align-items:flex-start}.shards-history-row strong{max-width:100px;text-align:right}.shards-history-heading button{width:100%}}

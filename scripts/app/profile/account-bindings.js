@@ -35,7 +35,7 @@ export const bindProfileAccount = ({ container: c, profile, metaDB, onProfileCha
   if (avatarBtn) avatarBtn.onclick = async () => {
     const { shardWallet } = await import('../shards/wallet-service.js');
     let wallet = shardWallet.getSnapshot();
-    if (shardWallet.isAuthorized() && !wallet.available) {
+    if (shardWallet.isAuthorized()) {
       wallet = await shardWallet.refresh().catch(() => wallet);
     }
     const purchased = wallet.purchasedAvatars || [];
@@ -44,6 +44,11 @@ export const bindProfileAccount = ({ container: c, profile, metaDB, onProfileCha
     return window.Utils?.profileModals?.avatarPicker?.({
     title: 'Аватар профиля', items: [...new Set(items)],
     onPick: async (v, m) => {
+      const paidItem = shardWallet.getCatalog().find(item => item.avatar === v);
+      if (paidItem && !shardWallet.getSnapshot().purchasedAvatarIds.includes(paidItem.id)) {
+        window.NotificationSystem?.error?.('Этот аватар больше не доступен в кошельке.');
+        m?.remove?.(); return;
+      }
       const isReset = v === '🔄'; profile.avatar = isReset ? '😎' : v; profile.updatedAt = Date.now(); profile.createdAt ||= profile.updatedAt; avatarBtn.textContent = profile.avatar;
       await metaDB?.setGlobal?.('user_profile', profile).catch(() => {});
       try { window.eventLogger?.log?.('PROFILE_UPDATED', null, { field: 'avatar', reset: isReset, value: profile.avatar }); } catch {}
