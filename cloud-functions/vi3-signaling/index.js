@@ -5280,6 +5280,24 @@ async function actionAchievementRewardStatus(event, body) {
 const SHARD_WALLET_VERSION = 1;
 const REGISTRATION_SHARD_REWARD = 100;
 const SHARD_AVATAR_CATALOG = Object.freeze([Object.freeze({ id: 'avatar_dragon', avatar: '🐉', title: 'Дракон Витрины', price: 100 }), Object.freeze({ id: 'avatar_planet', avatar: '🪐', title: 'Осколок Вселенной', price: 500 }), Object.freeze({ id: 'avatar_crown', avatar: '👑', title: 'Корона Башни', price: 1000 })]);
+const AVATAR_REFUND_MS = 60 * 60 * 1000;
+const AVATAR_QUOTE_MS = 15 * 60 * 1000;
+function normalizeAvatarPurchases(raw = {}) {
+  return Object.fromEntries(SHARD_AVATAR_CATALOG.filter(item => raw?.[item.id] && typeof raw[item.id] === 'object').map(item => {
+    const value = raw[item.id];
+    return [item.id, { purchaseId: sanitizeId(value.purchaseId, 120), amount: Math.max(0, Math.floor(num(value.amount))), at: Math.max(0, num(value.at)), refundedAt: Math.max(0, num(value.refundedAt)), generation: Math.max(0, Math.floor(num(value.generation))) }];
+  }));
+}
+function avatarQuote(playerId, item, generation, expiresAt) {
+  return hmac(['avatar', playerId, item.id, item.price, generation, expiresAt].join(':'));
+}
+function publicAvatarCatalog(wallet, at) {
+  const expiresAt = at + AVATAR_QUOTE_MS;
+  return SHARD_AVATAR_CATALOG.map(item => {
+    const generation = wallet.avatarPurchases[item.id]?.generation || 0;
+    return { ...item, expiresAt, generation, quote: avatarQuote(wallet.playerId, item, generation, expiresAt) };
+  });
+}
 function walletKey(playerId) {
   return `wallet:${sanitizeId(playerId, 96)}`;
 }
@@ -5293,7 +5311,7 @@ function normalizeShardWallet(raw, playerId) {
   );
   const operations = Object.fromEntries(
     Object.entries(wallet.operations && typeof wallet.operations === 'object' ? wallet.operations : {})
-      .map(([operationId, operation]) => [sanitizeId(operationId, 180), { kind: sanitizeId(operation?.kind, 30), matchId: sanitizeId(operation?.matchId, 120), amount: Math.max(0, Math.floor(num(operation?.amount))), at: num(operation?.at) }])
+      .map(([operationId, operation]) => [sanitizeId(operationId, 180), { kind: sanitizeId(operation?.kind, 30), matchId: sanitizeId(operation?.matchId, 120), amount: Math.max(0, Math.floor(num(operation?.amount))), at: num(operation?.at), ...(typeof operation?.delta === 'number' && Number.isFinite(operation.delta) ? { delta: operation.delta } : {}) }])
       .filter(([operationId]) => operationId)
       .sort((a, b) => num(a[1]?.at) - num(b[1]?.at))
       .slice(-300)
@@ -5321,16 +5339,32 @@ function normalizeShardWallet(raw, playerId) {
     grantIds,
     earned: Math.max(0, Math.floor(num(wallet.earned))),
     spent: Math.max(0, Math.floor(num(wallet.spent))),
+    avatarPurchases: normalizeAvatarPurchases(wallet.avatarPurchases),
     purchasedAvatarIds: [...new Set((Array.isArray(wallet.purchasedAvatarIds) ? wallet.purchasedAvatarIds : []).map(value => sanitizeId(value, 80)).filter(Boolean))].slice(0, 100),
     purchaseIds: [...new Set((Array.isArray(wallet.purchaseIds) ? wallet.purchaseIds : []).map(value => sanitizeId(value, 120)).filter(Boolean))].slice(-100),
     createdAt: num(wallet.createdAt) || now(),
     updatedAt: num(wallet.updatedAt) || now()
   };
 }
-function publicShardWallet(wallet) {
+function publicWalletHistory(wallet) {
+  const entries = Object.entries(wallet.operations).map(([id, operation]) => ({ id, ...operation }));
+  for (const [itemId, purchase] of Object.entries(wallet.avatarPurchases)) {
+    const id = `purchase:${purchase.purchaseId}`;
+    if (!entries.some(entry => entry.id === id)) entries.push({ id, kind: 'avatar_purchase', matchId: itemId, amount: purchase.amount, at: purchase.at });
+    const refundId = `refund:${purchase.purchaseId}`;
+    if (purchase.refundedAt && !entries.some(entry => entry.id === refundId)) entries.push({ id: refundId, kind: 'avatar_refund', matchId: itemId, amount: purchase.amount, at: purchase.refundedAt });
+  }
+  return entries.sort((a, b) => b.at - a.at).slice(0, 300);
+}
+function publicShardWallet(wallet, { details = false } = {}) {
   const normalized = normalizeShardWallet(wallet, wallet?.playerId);
   return {
     available: true,
+    ...(details ? {
+      catalog: publicAvatarCatalog(normalized, now()),
+      history: publicWalletHistory(normalized), historyLimit: 300,
+      purchases: Object.entries(normalized.avatarPurchases).map(([itemId, purchase]) => ({ ...purchase, itemId, refundableUntil: purchase.at + AVATAR_REFUND_MS }))
+    } : {}),
     version: normalized.version,
     shards: normalized.balance,
     locked: normalized.locked,
@@ -5372,7 +5406,7 @@ async function ensureRegistrationShardGrant(playerId) {
       earned: wallet.earned + REGISTRATION_SHARD_REWARD,
       grantIds: [...new Set([...(wallet.grantIds || []), operationId])],
       operations: trimWalletOperations({ ...(wallet.operations || {}), [operationId]: { kind: 'grant', matchId: 'registration', amount: REGISTRATION_SHARD_REWARD, at } }),
-      updatedAt: at
+      updatedAt: Math.max(at, wallet.updatedAt + 1)
     };
     const changed = await kvCompareAndPut({ row, type: 'wallet', owner: playerId, data: next });
     if (!changed) {
@@ -5403,7 +5437,7 @@ async function applyLoyaltyShardGrant({ playerId, reward }) {
       earned: wallet.earned + item.amount,
       grantIds: [...new Set([...wallet.grantIds, item.operationId])],
       operations: trimWalletOperations({ ...wallet.operations, [item.operationId]: { kind: 'loyalty_grant', matchId: `${item.kind}:${item.day}`, amount: item.amount, at } }),
-      updatedAt: at
+      updatedAt: Math.max(at, wallet.updatedAt + 1)
     };
     if (!(await kvCompareAndPut({ row, type: 'wallet', owner: playerId, data: next }))) {
       continue;
@@ -5434,7 +5468,7 @@ async function applyAchievementShardGrant({ playerId, achievementId, amount, val
       earned: wallet.earned + reward,
       grantIds: [...new Set([...(wallet.grantIds || []), operationId])],
       operations: trimWalletOperations({ ...(wallet.operations || {}), [operationId]: { kind: 'achievement_grant', matchId: cleanId, amount: reward, validatorVersion, at } }),
-      updatedAt: at
+      updatedAt: Math.max(at, wallet.updatedAt + 1)
     };
     if (!(await kvCompareAndPut({ row, type: 'wallet', owner: playerId, data: next }))) {
       continue;
@@ -5590,7 +5624,7 @@ async function reconcileAchievementRewards(playerId, progressRaw, { metrics = nu
 async function actionWalletGet(event, body) {
   const { playerId } = await requirePlayer(event, body);
   const grant = await ensureRegistrationShardGrant(playerId);
-  return { ok: true, registrationGrant: { amount: grant.amount, duplicate: grant.duplicate, operationId: grant.operationId }, wallet: publicShardWallet(grant.wallet), catalog: SHARD_AVATAR_CATALOG };
+  return { ok: true, registrationGrant: { amount: grant.amount, duplicate: grant.duplicate, operationId: grant.operationId }, wallet: publicShardWallet(grant.wallet, { details: true }) };
 }
 async function actionWalletRegistrationBackfill(event, body) {
   const admin = headerValue(event, 'x-vi3-admin') || safe(body.adminSecret);
@@ -5616,31 +5650,56 @@ async function actionWalletPurchaseAvatar(event, body) {
   const { playerId } = await requirePlayer(event, body);
   const itemId = sanitizeId(body.itemId, 80);
   const purchaseId = sanitizeId(body.purchaseId, 120);
-  if (!purchaseId) {
-    throw new Error('wallet_purchase_id_required');
-  }
+  if (!purchaseId || purchaseId.length < 16) throw new Error('wallet_purchase_id_required');
   const item = SHARD_AVATAR_CATALOG.find(candidate => candidate.id === itemId);
-  if (!item) {
-    throw new Error('wallet_item_not_found');
-  }
+  if (!item) throw new Error('wallet_item_not_found');
+  if (body.confirmed !== true || Number(body.expectedPrice) !== item.price) throw new Error('wallet_confirmation_required');
+  const expiresAt = Number(body.expiresAt);
+  const generation = Number(body.generation);
+  if (!Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(generation) || generation < 0 ||
+      !timingSafeEqualText(safe(body.quote), avatarQuote(playerId, item, generation, expiresAt))) throw new Error('wallet_quote_invalid');
   for (let attempt = 0; attempt < 8; attempt++) {
     const { row, wallet } = await getOrCreateShardWallet(playerId);
-    if (wallet.purchaseIds.includes(purchaseId)) {
-      return { ok: true, duplicate: true, item, wallet: publicShardWallet(wallet) };
-    }
-    if (wallet.purchasedAvatarIds.includes(item.id)) {
-      return { ok: true, duplicate: true, owned: true, item, wallet: publicShardWallet(wallet) };
-    }
+    const previous = wallet.avatarPurchases[item.id];
+    // A retry after a lost response must return the recorded outcome, including a later refund.
+    if (previous?.purchaseId === purchaseId) return { ok: true, duplicate: true, refunded: !!previous.refundedAt, item, wallet: publicShardWallet(wallet, { details: true }) };
+    if (wallet.purchaseIds.includes(purchaseId)) throw new Error('wallet_purchase_id_reused');
+    if (wallet.purchasedAvatarIds.includes(item.id)) return { ok: true, duplicate: true, owned: true, item, wallet: publicShardWallet(wallet, { details: true }) };
+    const at = now();
+    if (at >= expiresAt || expiresAt > at + AVATAR_QUOTE_MS || generation !== (previous?.generation || 0)) throw new Error('wallet_quote_expired');
     const spendable = Math.max(0, wallet.balance - wallet.locked);
-    if (spendable < item.price) {
-      return { ok: false, reason: 'wallet_insufficient_shards', required: item.price, available: spendable, wallet: publicShardWallet(wallet) };
-    }
-    const next = { ...wallet, balance: wallet.balance - item.price, spent: wallet.spent + item.price, purchasedAvatarIds: [...wallet.purchasedAvatarIds, item.id], purchaseIds: [...wallet.purchaseIds, purchaseId].slice(-100), updatedAt: now() };
-    const changed = await kvCompareAndPut({ row, type: 'wallet', owner: playerId, data: next });
-    if (!changed) continue;
-    return { ok: true, duplicate: false, item, wallet: publicShardWallet(next) };
+    if (spendable < item.price) return { ok: false, reason: 'wallet_insufficient_shards', required: item.price, available: spendable, wallet: publicShardWallet(wallet, { details: true }) };
+    const purchase = { purchaseId, amount: item.price, at, refundedAt: 0, generation: generation + 1 };
+    const next = { ...wallet, balance: wallet.balance - item.price, spent: wallet.spent + item.price,
+      purchasedAvatarIds: [...wallet.purchasedAvatarIds, item.id], purchaseIds: [...wallet.purchaseIds, purchaseId].slice(-100),
+      avatarPurchases: { ...wallet.avatarPurchases, [item.id]: purchase },
+      operations: trimWalletOperations({ ...wallet.operations, [`purchase:${purchaseId}`]: { kind: 'avatar_purchase', matchId: item.id, amount: item.price, at } }), updatedAt: Math.max(at, wallet.updatedAt + 1) };
+    if (!(await kvCompareAndPut({ row, type: 'wallet', owner: playerId, data: next }))) continue;
+    return { ok: true, duplicate: false, item, wallet: publicShardWallet(next, { details: true }) };
   }
   throw new Error('wallet_purchase_conflict');
+}
+async function actionWalletRefundAvatar(event, body) {
+  const { playerId } = await requirePlayer(event, body);
+  const itemId = sanitizeId(body.itemId, 80);
+  const purchaseId = sanitizeId(body.purchaseId, 120);
+  if (body.confirmed !== true || !purchaseId) throw new Error('wallet_confirmation_required');
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const { row, wallet } = await getOrCreateShardWallet(playerId);
+    const purchase = wallet.avatarPurchases[itemId];
+    if (!purchase || purchase.purchaseId !== purchaseId) throw new Error('wallet_purchase_not_found');
+    if (purchase.refundedAt) return { ok: true, duplicate: true, wallet: publicShardWallet(wallet, { details: true }) };
+    const at = now();
+    if (at < purchase.at || at >= purchase.at + AVATAR_REFUND_MS) throw new Error('wallet_refund_expired');
+    if (!wallet.purchasedAvatarIds.includes(itemId)) throw new Error('wallet_purchase_not_owned');
+    const next = { ...wallet, balance: wallet.balance + purchase.amount, spent: Math.max(0, wallet.spent - purchase.amount),
+      purchasedAvatarIds: wallet.purchasedAvatarIds.filter(id => id !== itemId),
+      avatarPurchases: { ...wallet.avatarPurchases, [itemId]: { ...purchase, refundedAt: at, generation: purchase.generation + 1 } },
+      operations: trimWalletOperations({ ...wallet.operations, [`refund:${purchaseId}`]: { kind: 'avatar_refund', matchId: itemId, amount: purchase.amount, at } }), updatedAt: Math.max(at, wallet.updatedAt + 1) };
+    if (!(await kvCompareAndPut({ row, type: 'wallet', owner: playerId, data: next }))) continue;
+    return { ok: true, duplicate: false, wallet: publicShardWallet(next, { details: true }) };
+  }
+  throw new Error('wallet_refund_conflict');
 }
 const RANKED_STAKE_AMOUNT = 100;
 const ESCROW_VERSION = 1;
@@ -5767,7 +5826,7 @@ async function applyWalletEscrowOperation({ playerId, matchId, kind, amount, won
       throw new Error('wallet_operation_kind_invalid');
     }
     const at = now();
-    const next = { ...wallet, balance: nextBalance, locked: nextLocked, locks, operations: trimWalletOperations({ ...(wallet.operations || {}), [operationId]: { kind, matchId, amount: stake, at } }), earned: nextEarned, spent: nextSpent, updatedAt: at };
+    const next = { ...wallet, balance: nextBalance, locked: nextLocked, locks, operations: trimWalletOperations({ ...(wallet.operations || {}), [operationId]: { kind, matchId, amount: stake, at, delta: nextBalance - wallet.balance } }), earned: nextEarned, spent: nextSpent, updatedAt: Math.max(at, wallet.updatedAt + 1) };
     const changed = await kvCompareAndPut({ row, type: 'wallet', owner: playerId, data: next });
     if (!changed) continue;
     return { ok: true, duplicate: false, operationId, wallet: next };
@@ -7231,6 +7290,7 @@ const ACTIONS = {
   wallet_get: actionWalletGet,
   wallet_registration_backfill: actionWalletRegistrationBackfill,
   wallet_purchase_avatar: actionWalletPurchaseAvatar,
+  wallet_refund_avatar: actionWalletRefundAvatar,
   favorite_state_get: actionFavoriteStateGet,
   favorite_state_mutate: actionFavoriteStateMutate,
   favorite_state_reconcile: actionFavoriteStateReconcile,
