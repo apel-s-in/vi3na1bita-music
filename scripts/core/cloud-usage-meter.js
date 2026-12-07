@@ -11,6 +11,50 @@ const safe = value => String(value == null ? '' : value).trim();
 const number = value => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
 const bytes = value => encoder.encode(typeof value === 'string' ? value : JSON.stringify(value ?? null)).byteLength;
 const correlationKey = () => `cu_${crypto.randomUUID().replace(/-/g, '')}`;
+
+// Persist only known machine codes/categories, never raw server messages or bodies.
+const knownErrorCodes = new Set([
+  'resource_exhausted', 'overloaded', 'capacity_limit', 'too_many_requests',
+  'timeout', 'unavailable', 'network_error', 'aborted', 'unclassified_error',
+  'rate_limit_exceeded', 'rate_limit_conflict', 'listen_track_not_catalogued',
+  'listen_session_not_active', 'listen_session_expired', 'listen_session_not_found',
+  'listen_heartbeat_conflict', 'listen_credit_segments_incomplete',
+  'music_feature_not_supported', 'music_feature_session_required',
+  'music_feature_session_mismatch', 'music_feature_observation_required',
+  'playback_owner_changed', 'playback_owner_not_active', 'playback_grant_required',
+  'playback_fence_epoch_mismatch', 'playback_fence_token_mismatch',
+  'playback_fence_track_mismatch', 'playback_claim_conflict', 'playback_lease_conflict',
+  'account_device_revoked', 'account_device_initialization_required',
+  'bad_social_session', 'social_session_expired', 'social_session_required',
+  'yandex_oauth_required', 'bad_yandex_oauth', 'ydb_not_ready', 'ydb_env_missing'
+]);
+const normalizeErrorCode = value => {
+  const text = typeof value === 'string' ? value.slice(0, 8192) : '';
+  const lower = text.trim().toLowerCase();
+  if (!lower) return '';
+  if (knownErrorCodes.has(lower) || /^http_[1-5][0-9]{2}$/.test(lower)) return lower;
+  if (/resource[_ ]exhausted/.test(lower)) return 'resource_exhausted';
+  if (/overload/.test(lower)) return 'overloaded';
+  if (/throughput|request units|ru\/s|capacity.*exceed/.test(lower)) return 'capacity_limit';
+  if (/too many requests/.test(lower)) return 'too_many_requests';
+  if (/deadline[_ ]exceeded|timed? ?out|timeout/.test(lower)) return 'timeout';
+  if (/unavailable/.test(lower)) return 'unavailable';
+  if (/failed to fetch|networkerror|network error/.test(lower)) return 'network_error';
+  if (lower === 'aborterror') return 'aborted';
+  return 'unclassified_error';
+};
+const responseRetryAfterMs = response => {
+  const raw = response.headers.get('Retry-After');
+  if (!raw) return 0;
+  const seconds = Number(raw);
+  const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(raw) - Date.now();
+  return Number.isFinite(delay) ? Math.min(86400000, Math.max(0, Math.round(delay))) : 0;
+};
+const percentile = (values, fraction) => {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  return sorted.length ? Math.round(sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)]) : 0;
+};
+
 const resourceKey = async value => {
   const url = new URL(String(value || ''), location.href);
   url.hash = '';
@@ -268,6 +312,23 @@ const buildDiagnostics = events => {
   const functions = paid.filter(item => item.service === 'cloud_functions');
   const metadataCalls = functions.filter(item => item.serverUsagePresent).length;
   return {
+    meterRevision: 'ru-step3',
+    errorDetails: [...events].filter(item => !item.suppressed && (item.status >= 400 || item.status === 0) && item.service === 'cloud_functions')
+      .sort((a, b) => b.at - a.at).slice(0, 100).map(item => ({
+        at: item.at, action: item.action, status: item.status,
+        errorCode: item.errorCode || 'legacy_not_recorded', retryAfterMs: number(item.retryAfterMs),
+        queryCount: number(item.serverUsage?.queryCount), casConflicts: number(item.serverUsage?.casConflicts),
+        durationMs: number(item.durationMs), serverDurationMs: number(item.serverUsage?.durationMs),
+        concurrentAtStart: number(item.concurrentAtStart), correlationKey: item.correlationKey,
+        context: item.context
+      })),
+    latencyByAction: [...byAction.entries()].filter(([key]) => key.startsWith('cloud_functions:')).map(([key, items]) => ({
+      key, calls: items.length,
+      p50Ms: percentile(items.map(item => number(item.durationMs)), 0.50),
+      p95Ms: percentile(items.map(item => number(item.durationMs)), 0.95),
+      maxMs: Math.round(Math.max(...items.map(item => number(item.durationMs)))),
+      statuses: items.reduce((counts, item) => { const key = String(item.status || 0); counts[key] = (counts[key] || 0) + 1; return counts; }, {})
+    })),
     actionPatterns,
     findings: findings.slice(0, 100),
     peakBurst10s: burstCount(paid.map(item => item.at), 10000),
@@ -311,6 +372,8 @@ const recordUsageUnsafe = row => {
     initiator: safe(row?.initiator || captureInitiator(row?.stack)),
     concurrentAtStart: Math.floor(number(row?.concurrentAtStart)),
     context: row?.context && typeof row.context === 'object' ? { ...runtimeContext(), ...row.context } : runtimeContext(),
+    errorCode: normalizeErrorCode(row?.errorCode),
+    retryAfterMs: Math.floor(number(row?.retryAfterMs)),
     at: Math.floor(number(row?.at) || Date.now())
   };
   const duplicateIndex = item.correlationKey
@@ -321,6 +384,8 @@ const recordUsageUnsafe = row => {
     state.events[duplicateIndex] = {
       ...existing,
       ...item,
+      errorCode: item.errorCode || existing.errorCode || '',
+      retryAfterMs: Math.max(number(existing.retryAfterMs), item.retryAfterMs),
       status: item.status || existing.status,
       requestBytes: Math.max(number(existing.requestBytes), item.requestBytes),
       responseBytes: Math.max(number(existing.responseBytes), item.responseBytes),
@@ -388,6 +453,8 @@ export const meteredJsonFetch = async (url, { action = '', service = 'cloud_func
       responseBytes: bytes(responseText),
       durationMs: performance.now() - startedAt,
       serverUsage: result?.usage,
+      errorCode: status >= 400 ? safe(result?.error || result?.reason || result?.code || `http_${status}`) : '',
+      retryAfterMs: responseRetryAfterMs(response),
       initiator,
       concurrentAtStart,
       context,
@@ -402,6 +469,7 @@ export const meteredJsonFetch = async (url, { action = '', service = 'cloud_func
       host: new URL(url, location.href).host,
       correlationKey: requestCorrelationKey,
       status,
+      errorCode: error?.name === 'AbortError' ? 'AbortError' : error?.message || 'network error',
       requestBytes: bytes(requestBody),
       responseBytes: bytes(responseText),
       durationMs: performance.now() - startedAt,

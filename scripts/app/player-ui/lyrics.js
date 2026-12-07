@@ -15,8 +15,14 @@
   const isBadUrl = u => { try { return sessionStorage.getItem(badKey(u)) === '1'; } catch { return false; } };
   const markBadUrl = u => { try { sessionStorage.setItem(badKey(u), '1'); } catch {} };
 
+  // This loader handles timed JSON only; TXT is loaded separately by LyricsModal.
+  const TIMED_LYRICS_JSON_ENABLED = false;
+
   const fetchL = async (u) => {
     if (!(u = String(u || '').trim())) return null;
+    // Timed karaoke JSON is intentionally disabled while the catalog is incomplete.
+    // Full-text .txt retrieval remains available through the explicit lyrics modal.
+    if (!TIMED_LYRICS_JSON_ENABLED) return null;
     if (isBadUrl(u)) return null;
     const k = PRE + u, rec = fc?.get?.(k, 43200000, 'session'); if (rec && typeof rec === 'object') return rec.ok ? rec.data : null;
     if (_pend.has(u)) return _pend.get(u);
@@ -93,7 +99,7 @@
     restoreSettingsIntoDom: () => { st.mode = ['normal','hidden','expanded'].includes(localStorage.getItem(LS.V)) ? localStorage.getItem(LS.V) : 'normal'; st.anim = localStorage.getItem(LS.A) !== '0'; st.showBtn = localStorage.getItem('lyricsShowAnimBtn') === '1'; updateUI(); },
     onTrackChange: async (t) => {
       st.has = false; st.list = []; st.lIdx = -100;
-      if (!t?.lyrics || t.hasLyrics === false) return updateUI();
+      if (!TIMED_LYRICS_JSON_ENABLED || !t?.lyrics || t.hasLyrics === false) return updateUI();
       if (initDom() && dom.lyr) dom.lyr.innerHTML = '<div class="lyrics-spinner"></div>';
       const d = await fetchL(t.lyrics);
       if (d) {
