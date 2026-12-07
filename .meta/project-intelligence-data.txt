@@ -19914,7 +19914,7 @@ const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
 const FRIENDS_BUILD = '9.5.0';
-const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}`;
+const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-ru-step4`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}`;
 let _socialSessionRetryAt = 0;
 let _core = null;
@@ -27733,7 +27733,7 @@ const readProfile = () => {
   const profile = active ? auth?.getProfile?.() || null : null;
   return { active: !!active, yandexId: safe(profile?.yandexId || profile?.id || ''), displayName: safe(profile?.displayName || profile?.realName || profile?.login || 'Слушатель'), avatar: safe(profile?.avatar || '') };
 };
-const registerServerBackoff = response => {
+export const registerServerBackoff = response => {
   if (response.status !== 429 && ![502, 503, 504].includes(response.status)) {
     return 0;
   }
@@ -27757,7 +27757,7 @@ export const invalidateSocialSession = ({ resetBackoff = false } = {}) => {
   }
 };
 // Local gate only: no timer, probe request, or extra database operation.
-const assertServerAvailable = action => {
+export const assertServerAvailable = action => {
   if (Date.now() >= serverBackoffUntil) return;
   recordSuppressedCloudAttempt({ action, reason: 'server_backoff' });
   const error = new Error('social_server_backoff_active');
@@ -30136,7 +30136,7 @@ export default { openTrackStatisticsModal };
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
 const SW_VERSION = '9.5.0';
 const SW_CACHE_REVISION = 'p2p-recovery-2';
-const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-1-ru-step3`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
+const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-1-ru-step4`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 let isAirplaneMode = false;
 
 const CORE_ASSETS = ['./scripts/offline/transfer-activity.js','./scripts/offline/download-queue.js','./scripts/offline/p2p-config.js','./scripts/offline/p2p-catalog.js','./scripts/offline/p2p-transfer.js','./scripts/offline/p2p-recovery.js','./scripts/offline/yandex-disk-source.js','./','./index.html','./oauth-callback.html','./manifest.json','./albums.json','./audio/silence.mp3','./data/lyrics-index-v1.json','./data/track-profiles-index.json','./styles/base.css','./styles/ui-core.css','./styles/main.css','./styles/album-carousel.css','./styles/player.css','./styles/showcase.css','./styles/offline.css','./styles/profile.css','./styles/shards.css','./styles/games.css','./img/logo.png','./icons/ui-sprite.svg','./icons/favicon-32.png','./icons/favicon-16.png','./icons/apple-touch-icon.png','./scripts/vendor/howler.min.js','./scripts/core/bootstrap.js','./scripts/core/config.js','./scripts/core/utils.js','./scripts/core/static-media-catalog.js','./scripts/core/static-media.js','./scripts/core/audio-source-policy.js','./scripts/core/app-activity.js','./scripts/core/cloud-usage-meter.js','./scripts/core/favorites-manager.js','./scripts/core/device-identity.js','./scripts/core/device-context.js','./scripts/core/device-profile.js','./scripts/core/device-linking.js','./scripts/core/yandex-auth.js','./scripts/core/social-session.js','./scripts/core/timezone-policy.js','./scripts/core/yandex-backup-v7.js','./src/PlayerCore.js','./src/player-core/media-session.js','./src/player-core/ios-audio-keeper.js'];
