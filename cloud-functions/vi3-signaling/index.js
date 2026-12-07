@@ -367,7 +367,6 @@ const BASE_ACHIEVEMENT_REWARD_CATALOG = Object.freeze([
   ...buildScaledRewards({ id: 'unique_tracks', metric: 'uniqueTracks', targets: [5, 10, 16, 50, 100], xpBase: 20, xpMultiplier: 1.5 }),
   ...buildScaledRewards({ id: 'one_track_full', metric: 'maxOneTrackFull', targets: [10, 25, 100, 500], xpBase: 50, xpMultiplier: 2 }),
   ...buildScaledRewards({ id: 'fav_total', metric: 'favCount', channel: 'favorite', targets: [3, 5, 8, 15, 50], xpBase: 10, xpMultiplier: 1.4 }),
-  { id: 'quality_snob', metric: 'hiFullPlays', channel: 'listening_context', target: 10, amount: 30, validatorVersion: 1 },
   { id: 'early_bird', metric: 'earlyFullPlays', channel: 'listening_context', target: 10, amount: 50, validatorVersion: 1 },
   { id: 'night_owl', metric: 'nightFullPlays', channel: 'listening_context', target: 10, amount: 50, validatorVersion: 1 },
   { id: 'weekend_warrior', metric: 'weekendValidPlays', channel: 'listening_context', target: 10, amount: 100, validatorVersion: 1 },
@@ -4165,7 +4164,6 @@ function normalizeAchievementProgress(raw = {}, playerId = '') {
     lyricsUsed: Math.max(0, Math.min(1, Math.floor(num(raw.lyricsUsed)))),
     pwaInstalled: Math.max(0, Math.min(1, Math.floor(num(raw.pwaInstalled)))),
     sleepTimerTriggers: Math.max(0, Math.floor(num(raw.sleepTimerTriggers))),
-    hiFullPlays: Math.max(0, Math.floor(num(raw.hiFullPlays))),
     earlyFullPlays: Math.max(0, Math.floor(num(raw.earlyFullPlays))),
     nightFullPlays: Math.max(0, Math.floor(num(raw.nightFullPlays))),
     weekendValidPlays: Math.max(0, Math.floor(num(raw.weekendValidPlays))),
@@ -4304,7 +4302,6 @@ function publicAchievementProgress(progress) {
     lyricsUsed: data.lyricsUsed,
     pwaInstalled: data.pwaInstalled,
     sleepTimerTriggers: data.sleepTimerTriggers,
-    hiFullPlays: data.hiFullPlays,
     earlyFullPlays: data.earlyFullPlays,
     nightFullPlays: data.nightFullPlays,
     weekendValidPlays: data.weekendValidPlays,
@@ -4593,7 +4590,6 @@ async function applyListenReceiptProgress(receipt) {
         ...progress,
         validPlays: progress.validPlays + (receipt.valid ? 1 : 0),
         fullPlays: progress.fullPlays + (receipt.full ? 1 : 0),
-        hiFullPlays: progress.hiFullPlays + (contextValid && receipt.full && receipt.quality === 'hi' ? 1 : 0),
         earlyFullPlays: progress.earlyFullPlays + (earlyFull ? 1 : 0),
         nightFullPlays: progress.nightFullPlays + (nightFull ? 1 : 0),
         weekendValidPlays: progress.weekendValidPlays + (weekendValid ? 1 : 0),
@@ -5475,9 +5471,6 @@ function achievementMetricValue(progress, reward, context = {}) {
   if (reward.metric === 'sleepTimerTriggers') {
     return progress.sleepTimerTriggers;
   }
-  if (reward.metric === 'hiFullPlays') {
-    return progress.hiFullPlays;
-  }
   if (reward.metric === 'earlyFullPlays') {
     return progress.earlyFullPlays;
   }
@@ -5565,7 +5558,8 @@ async function reconcileAchievementRewards(playerId, progressRaw, { metrics = nu
   const metricFilter = Array.isArray(metrics) ? new Set(metrics.map(value => safe(value)).filter(Boolean)) : null;
   const grants = [];
   let latestWallet = null;
-  const favoriteState = normalizeFavoriteState(payload(await kvGet(favoriteStateKey(playerId))), playerId);
+  let favoriteState;
+  let knownGrants = new Set();
   for (const reward of achievementRewardCatalog(progress)) {
     if (metricFilter && !metricFilter.has(reward.metric)) {
       continue;
@@ -5573,11 +5567,16 @@ async function reconcileAchievementRewards(playerId, progressRaw, { metrics = nu
     if (!achievementRewardEnabled(reward)) {
       continue;
     }
+    if (knownGrants.has(achievementRewardOperationId(playerId, reward.id))) continue;
+    if (reward.metric === 'favCount' && !favoriteState) {
+      favoriteState = normalizeFavoriteState(payload(await kvGet(favoriteStateKey(playerId))), playerId);
+    }
     if (achievementMetricValue(progress, reward, { favoriteState }) < reward.target) {
       continue;
     }
     const grant = await applyAchievementShardGrant({ playerId, achievementId: reward.id, amount: reward.amount, validatorVersion: reward.validatorVersion });
     latestWallet = grant.wallet;
+    knownGrants = new Set(latestWallet.grantIds || []);
     if (!grant.duplicate) {
       grants.push({ achievementId: reward.id, amount: reward.amount, operationId: grant.operationId, validatorVersion: reward.validatorVersion });
     }
@@ -7363,7 +7362,7 @@ const handleRequest = async event => {
           shadow: CFG.listeningContextRewardsShadow,
           contextVersion: 2,
           streakDayMode: 'account_timezone_v2',
-          metrics: ['hiFullPlays', 'earlyFullPlays', 'nightFullPlays', 'weekendValidPlays', 'shuffleFullPlays', 'exactStart1111', 'favoriteOrderedFullRun', 'favoriteShuffleUniqueRun', 'midnightTriple']
+          metrics: ['earlyFullPlays', 'nightFullPlays', 'weekendValidPlays', 'shuffleFullPlays', 'exactStart1111', 'favoriteOrderedFullRun', 'favoriteShuffleUniqueRun', 'midnightTriple']
         },
         continuousListeningRewards: { enabled: true, shadow: CFG.listeningReceiptsShadow, metric: 'speedRunnerObservedMs', targetMs: 10800000, transitionGapMs: 30000 },
         featureRewards: { enabled: true, shadow: CFG.featureRewardsShadow, actions: ['music_feature_use', 'pwa_install_intent', 'pwa_launch_verify', 'sleep_timer_start', 'sleep_timer_complete', 'sleep_timer_cancel'], metrics: ['lyricsUsed', 'pwaInstalled', 'sleepTimerTriggers'] },
