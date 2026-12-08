@@ -1842,13 +1842,15 @@ let _unread = {};
 let _pushBusy = false;
 let _pushFails = 0;
 let _heartbeatBusy = false;
+let _lastHeartbeatAt = 0;
+let _lastPushPollAt = 0;
 const FRIENDS_KEY = '__friends__';
 const _embeddedFriendsContexts = new Set();
 const isFriendsSectionActive = () => W.AlbumsManager?.getCurrentAlbum?.() === (W.APP_CONFIG?.SPECIAL_FRIENDS_KEY || FRIENDS_KEY);
 const isFriendsRuntimeActive = () => isFriendsSectionActive() || _embeddedFriendsContexts.size > 0;
 const stopFriendsBackgroundTasks = () => {
   clearTimeout(_pushTimer);
-  clearInterval(_heartbeatTimer);
+  clearTimeout(_heartbeatTimer);
   _pushTimer = 0;
   _heartbeatTimer = 0;
 };
@@ -2132,15 +2134,26 @@ const handlePushes = async items => {
   }
 };
 const startPresenceHeartbeat = () => {
-  clearInterval(_heartbeatTimer);
+  clearTimeout(_heartbeatTimer);
   _heartbeatTimer = 0;
   if (D.hidden || !isFriendsRuntimeActive() || !_core?.isReady?.() || _heartbeatBusy) return;
+  const intervalMs = 60000;
+  const remainingMs = Math.max(0, intervalMs - (Date.now() - _lastHeartbeatAt));
+  if (remainingMs > 0) {
+    _heartbeatTimer = setTimeout(() => {
+      _heartbeatTimer = 0;
+      startPresenceHeartbeat();
+    }, remainingMs);
+    return;
+  }
+  _lastHeartbeatAt = Date.now();
   _heartbeatBusy = true;
   _core
     .heartbeat({ gameId: '', roomId: '' })
     .catch(() => null)
     .finally(() => {
       _heartbeatBusy = false;
+      if (!D.hidden && isFriendsRuntimeActive()) startPresenceHeartbeat();
     });
 };
 const syncWebPushIfAllowed = async () => {
@@ -2175,16 +2188,21 @@ const recoverPendingPushes = async () => {
   }
 };
 const startPushPolling = () => {
-  clearTimeout(_pushTimer);
+  if (_pushTimer) return;
   const loop = async () => {
-    if (D.hidden || !isFriendsRuntimeActive() || !_core?.isReady?.()) {
-      stopFriendsBackgroundTasks();
+    _pushTimer = 0;
+    if (D.hidden || !isFriendsRuntimeActive() || !_core?.isReady?.()) return;
+    const intervalMs = _webPushReady ? 10 * 60 * 1000 : Math.min(90000, 60000 + _pushFails * 15000);
+    const remainingMs = Math.max(0, intervalMs - (Date.now() - _lastPushPollAt));
+    if (remainingMs > 0) {
+      _pushTimer = setTimeout(loop, remainingMs);
       return;
     }
+    _lastPushPollAt = Date.now();
     await recoverPendingPushes();
-    clearTimeout(_pushTimer);
-    const delay = _webPushReady ? 10 * 60 * 1000 : Math.min(90000, 60000 + _pushFails * 15000);
-    _pushTimer = setTimeout(loop, delay);
+    if (D.hidden || !isFriendsRuntimeActive() || !_core?.isReady?.()) return;
+    const nextIntervalMs = _webPushReady ? 10 * 60 * 1000 : Math.min(90000, 60000 + _pushFails * 15000);
+    _pushTimer = setTimeout(loop, nextIntervalMs);
   };
   loop();
 };
@@ -2416,7 +2434,6 @@ export const mountFriendsBlock = async ({ container } = {}) => {
       const friendsKey = W.APP_CONFIG?.SPECIAL_FRIENDS_KEY || FRIENDS_KEY;
       if (event.detail?.key !== friendsKey && !_embeddedFriendsContexts.size) {
         stopFriendsBackgroundTasks();
-        _core?.invalidateFriendsSnapshot?.('friends_screen_closed');
         return;
       }
       resumeFriendsBackgroundTasks();
@@ -3476,7 +3493,7 @@ if (typeof window !== 'undefined') {
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
 const SW_VERSION = '9.5.1';
 const SW_CACHE_REVISION = 'p2p-recovery-2';
-const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-1-ru-step4`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
+const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-1-ru-step5`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 let isAirplaneMode = false;
 
 const CORE_ASSETS = ['./scripts/offline/transfer-activity.js','./scripts/offline/download-queue.js','./scripts/offline/p2p-config.js','./scripts/offline/p2p-catalog.js','./scripts/offline/p2p-transfer.js','./scripts/offline/p2p-recovery.js','./scripts/offline/yandex-disk-source.js','./','./index.html','./oauth-callback.html','./manifest.json','./albums.json','./audio/silence.mp3','./data/lyrics-index-v1.json','./data/track-profiles-index.json','./styles/base.css','./styles/ui-core.css','./styles/main.css','./styles/album-carousel.css','./styles/player.css','./styles/showcase.css','./styles/offline.css','./styles/profile.css','./styles/shards.css','./styles/games.css','./img/logo.png','./icons/ui-sprite.svg','./icons/favicon-32.png','./icons/favicon-16.png','./icons/apple-touch-icon.png','./scripts/vendor/howler.min.js','./scripts/core/bootstrap.js','./scripts/core/config.js','./scripts/core/utils.js','./scripts/core/static-media-catalog.js','./scripts/core/static-media.js','./scripts/core/audio-source-policy.js','./scripts/core/app-activity.js','./scripts/core/cloud-usage-meter.js','./scripts/core/favorites-manager.js','./scripts/core/device-identity.js','./scripts/core/device-context.js','./scripts/core/device-profile.js','./scripts/core/device-linking.js','./scripts/core/yandex-auth.js','./scripts/core/social-session.js','./scripts/core/timezone-policy.js','./scripts/core/yandex-backup-v7.js','./src/PlayerCore.js','./src/player-core/media-session.js','./src/player-core/ios-audio-keeper.js'];
