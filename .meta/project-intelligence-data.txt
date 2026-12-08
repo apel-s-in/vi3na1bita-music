@@ -2667,7 +2667,7 @@ function playbackIsActive(state, at = now()) {
 function playbackGrant(state, fencingToken) {
   return { logicalSessionId: state.logicalSessionId, ownerEpoch: state.ownerEpoch, fencingToken, trackUid: state.trackUid, trackVersion: state.trackVersion, position: state.confirmedPosition, leaseExpiresAt: state.leaseExpiresAt, revision: state.revision };
 }
-async function readPlaybackAuthRows(event, body, { includePlayback = false } = {}) {
+async function readPlaybackAuthRows(event, body, { includePlayback = false, includeListenActive = false } = {}) {
   const token = headerValue(event, 'x-vi3-session');
   if (!token) throw new Error('social_session_required');
   const claims = verifySocialSession(token);
@@ -2680,7 +2680,12 @@ async function readPlaybackAuthRows(event, body, { includePlayback = false } = {
   const playerKey = `player:${claims.sub}`;
   const deviceKey = deviceId && deviceMatches ? accountDeviceKey(claims.sub, deviceId) : '';
   const playbackKey = includePlayback && deviceKey ? playbackStateKey(claims.sub) : '';
-  const rows = await kvGetBatch([playerKey, deviceKey, playbackKey].filter(Boolean));
+  // Prefetch only this request's active listening row. It is used for the first
+  // session CAS only; retries must read a fresh row. Keep the body device key
+  // because resolveListenSessionRow validates it independently of token claims.
+  const listenActiveRowKey = includeListenActive && playbackKey && requestedDeviceId
+    ? listenActiveKey(claims.sub, requestedDeviceId) : '';
+  const rows = await kvGetBatch([playerKey, deviceKey, playbackKey, listenActiveRowKey].filter(Boolean));
   // Preserve validation order, including legacy sessions without a device claim.
   if (!rows.get(playerKey)) throw new Error('player_not_registered');
   if (!deviceId) throw new Error('playback_device_session_required');
@@ -2703,7 +2708,11 @@ async function readPlaybackAuthRows(event, body, { includePlayback = false } = {
     authVersion: Math.max(2, Math.floor(num(claims.v, 2))),
     device
   };
-  return { auth, playbackRow: playbackKey ? rows.get(playbackKey) || null : null };
+  return {
+    auth,
+    playbackRow: playbackKey ? rows.get(playbackKey) || null : null,
+    listenActiveRows: listenActiveRowKey ? new Map([[listenActiveRowKey, rows.get(listenActiveRowKey) || null]]) : null
+  };
 }
 async function requirePlaybackDevice(event, body) {
   return (await readPlaybackAuthRows(event, body)).auth;
@@ -2726,9 +2735,12 @@ function assertPlaybackFenceState(stateRaw, auth, body = {}, { requireTrack = fa
   return { state, fence };
 }
 async function requirePlaybackFence(event, body, options = {}) {
-  const { auth, playbackRow: row } = await readPlaybackAuthRows(event, body, { includePlayback: true });
+  const { auth, playbackRow: row, listenActiveRows } = await readPlaybackAuthRows(event, body, {
+    includePlayback: true, includeListenActive: options.includeListenActive === true
+  });
   if (!row) throw new Error('playback_grant_required');
-  return { ...assertPlaybackFenceState(payload(row), auth, body, options), auth, row };
+  return { ...assertPlaybackFenceState(payload(row), auth, body, options), auth, row,
+    ...(options.includeListenActive === true ? { listenActiveRows } : {}) };
 }
 async function renewPlaybackFence(auth, body, position, initialRow = null) {
   const key = playbackStateKey(auth.playerId);
@@ -4863,11 +4875,11 @@ function listenActiveKey(playerId, deviceId) {
 function listenSessionKey(playerId, sessionId) {
   return ['listen', sanitizeId(playerId, 96), sanitizeId(sessionId, 120)].join(':');
 }
-async function resolveListenSessionRow(playerId, sessionId, deviceId) {
+async function resolveListenSessionRow(playerId, sessionId, deviceId, initialRows = null) {
   const cleanDeviceId = sanitizeId(deviceId, 120);
   if (!cleanDeviceId) throw new Error('listen_device_required');
   const activeKey = listenActiveKey(playerId, cleanDeviceId);
-  const activeRow = await kvGet(activeKey);
+  const activeRow = initialRows?.has(activeKey) ? initialRows.get(activeKey) : await kvGet(activeKey);
   const active = normalizeListenSession(payload(activeRow));
   if (activeRow && active.playerId === playerId && active.sessionId === sessionId && active.deviceId === cleanDeviceId) {
     return { row: activeRow, key: activeKey, session: active, active: true };
@@ -6096,14 +6108,14 @@ async function actionListenSessionStart(event, body) {
   throw new Error('listen_session_start_conflict');
 }
 async function actionListenSessionHeartbeat(event, body) {
-  const fenced = await requirePlaybackFence(event, body);
+  const fenced = await requirePlaybackFence(event, body, { includeListenActive: true });
   const { playerId } = fenced.auth;
   const sessionId = sanitizeId(body.sessionId, 120);
   if (!sessionId) {
     throw new Error('listen_session_required');
   }
   for (let attempt = 0; attempt < 10; attempt++) {
-    const resolved = await resolveListenSessionRow(playerId, sessionId, body.deviceId);
+    const resolved = await resolveListenSessionRow(playerId, sessionId, body.deviceId, attempt === 0 ? fenced.listenActiveRows : null);
     const { row, session } = resolved;
     if (!resolved.active || !row || session.sessionId !== sessionId || session.status !== 'active') {
       throw new Error('listen_session_not_active');
