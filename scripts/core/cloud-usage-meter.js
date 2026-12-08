@@ -3,13 +3,13 @@ const gameEvents = [];
 let gameDropped = 0;
 let gameRateAt = 0;
 let gameRateCount = 0;
-const gameStages = new Set(['rpc_result', 'rpc_send', 'network_status', 'host_rpc', 'host_ready']);
+const gameStages = new Set(['rpc_result', 'rpc_send', 'network_status', 'host_rpc', 'host_ready', 'host_save']);
 export const recordGameDiagnostic = input => {
   if (!input || !gameStages.has(input.stage)) return;
   const at = Date.now();
   if (at - gameRateAt >= 1000) { gameRateAt = at; gameRateCount = 0; }
   if (++gameRateCount > 30) { gameDropped++; return; }
-  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9'].includes(input.revision) ? input.revision : 'unknown',
+  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10'].includes(input.revision) ? input.revision : 'unknown',
     stage: input.stage,
     action: /^[a-z_]{1,64}$/.test(input.action || '') ? input.action : '',
     outcome: ['ok','error','timeout','start'].includes(input.outcome) ? input.outcome : '',

@@ -328,6 +328,11 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       return;
     }
     if (d.type === 'GC_SAVE_DATA') {
+      const requestId = safe(d.payload?.requestId).slice(0, 80);
+      const traceSave = (ok, status) => {
+        try { recordGameDiagnostic({ revision: '20261208-recovery-10', stage: 'host_save', action: 'game_save', outcome: ok ? 'ok' : 'error', status }); } catch {}
+        if (requestId) send('GC_SAVE_RESPONSE', { requestId, ok, status });
+      };
       try {
         requireCapability(d.payload, ['war_hearts']);
         const save = validateGameSave(d.payload);
@@ -339,8 +344,10 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
         if (['presets', 'uiSettings', 'matchDraft'].includes(save.key)) {
           import('../../analytics/backup-domain-state.js').then(module => module.recordSafeGameState?.(save)).catch(() => null);
         }
+        traceSave(true, 200);
         sendSnapshot();
       } catch (error) {
+        traceSave(false, Number(error?.status || 500));
         console.warn('[GameBridge] save rejected:', error?.message || error);
       }
       return;
