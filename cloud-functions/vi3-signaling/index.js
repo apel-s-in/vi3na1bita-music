@@ -474,6 +474,23 @@ async function initSchema() {
     return { ok: false, error: 'table_missing_or_no_access', table: TABLE, ddl: schemaDdl(), details: safe(e.message || e).slice(0, 500) };
   }
 }
+// Point reads only; no process/global cache. Each action sees fresh YDB rows.
+async function kvGetBatch(keys) {
+  const unique = [...new Set(keys.map(key => String(key)))];
+  if (!unique.length) return new Map();
+  const declarations = unique.map((_, index) => `DECLARE $key${index} AS Utf8;`).join('\n');
+  const params = Object.fromEntries(unique.map((key, index) => [`$key${index}`, tvUtf8(key)]));
+  const result = await query(`
+    ${declarations}
+    SELECT pk, type, owner, updated_at, DateTime::ToMilliseconds(expires_at) AS expires_at, payload_json
+    FROM ${TABLE}
+    WHERE pk IN (${unique.map((_, index) => `$key${index}`).join(', ')});
+  `, params);
+  const at = now();
+  return new Map(rowsOf(result)
+    .filter(row => !(num(row.expires_at) > 0 && num(row.expires_at) < at))
+    .map(row => [safe(row.pk), row]));
+}
 async function kvGet(pk) {
   const res = await query(
     `
@@ -1387,16 +1404,26 @@ function playbackIsActive(state, at = now()) {
 function playbackGrant(state, fencingToken) {
   return { logicalSessionId: state.logicalSessionId, ownerEpoch: state.ownerEpoch, fencingToken, trackUid: state.trackUid, trackVersion: state.trackVersion, position: state.confirmedPosition, leaseExpiresAt: state.leaseExpiresAt, revision: state.revision };
 }
-async function requirePlaybackDevice(event, body) {
-  const auth = await requirePlayer(event, body);
+async function readPlaybackAuthRows(event, body, { includePlayback = false } = {}) {
+  const token = headerValue(event, 'x-vi3-session');
+  if (!token) throw new Error('social_session_required');
+  const claims = verifySocialSession(token);
+  const requestedId = sanitizeId(body.playerId || body.userId || '');
+  if (requestedId && requestedId !== claims.sub) throw new Error('player_identity_mismatch');
   const requestedDeviceId = sanitizeId(body.deviceId, 120);
-  const deviceId = auth.deviceId || requestedDeviceId;
+  const claimDeviceId = sanitizeId(claims.did, 120);
+  const deviceId = claimDeviceId || requestedDeviceId;
+  const deviceMatches = !requestedDeviceId || requestedDeviceId === deviceId;
+  const playerKey = `player:${claims.sub}`;
+  const deviceKey = deviceId && deviceMatches ? accountDeviceKey(claims.sub, deviceId) : '';
+  const playbackKey = includePlayback && deviceKey ? playbackStateKey(claims.sub) : '';
+  const rows = await kvGetBatch([playerKey, deviceKey, playbackKey].filter(Boolean));
+  // Preserve validation order, including legacy sessions without a device claim.
+  if (!rows.get(playerKey)) throw new Error('player_not_registered');
   if (!deviceId) throw new Error('playback_device_session_required');
-  if (requestedDeviceId && requestedDeviceId !== deviceId) {
-    throw new Error('playback_device_identity_mismatch');
-  }
-  const row = await kvGet(accountDeviceKey(auth.playerId, deviceId));
-  const device = normalizeAccountDevice(payload(row), auth.playerId);
+  if (!deviceMatches) throw new Error('playback_device_identity_mismatch');
+  const row = rows.get(deviceKey);
+  const device = normalizeAccountDevice(payload(row), claims.sub);
   if (!row || !device.deviceId) throw new Error('account_device_not_found');
   if (device.revokedAt > 0) throw new Error('account_device_revoked');
   if (device.initializationPending) {
@@ -1404,7 +1431,19 @@ async function requirePlaybackDevice(event, body) {
     error.httpStatus = 409;
     throw error;
   }
-  return { ...auth, deviceId, device };
+  const auth = {
+    playerId: claims.sub,
+    sessionId: safe(claims.jti),
+    deviceId,
+    yandexIdHash: safe(claims.yidHash),
+    expiresAt: num(claims.exp),
+    authVersion: Math.max(2, Math.floor(num(claims.v, 2))),
+    device
+  };
+  return { auth, playbackRow: playbackKey ? rows.get(playbackKey) || null : null };
+}
+async function requirePlaybackDevice(event, body) {
+  return (await readPlaybackAuthRows(event, body)).auth;
 }
 function playbackFenceFields(body = {}) {
   return { logicalSessionId: sanitizeId(body.logicalSessionId, 120), ownerEpoch: Math.max(0, Math.floor(num(body.ownerEpoch))), fencingToken: safe(body.fencingToken), trackVersion: safe(body.trackVersion).slice(0, 96) };
@@ -1424,8 +1463,7 @@ function assertPlaybackFenceState(stateRaw, auth, body = {}, { requireTrack = fa
   return { state, fence };
 }
 async function requirePlaybackFence(event, body, options = {}) {
-  const auth = await requirePlaybackDevice(event, body);
-  const row = await kvGet(playbackStateKey(auth.playerId));
+  const { auth, playbackRow: row } = await readPlaybackAuthRows(event, body, { includePlayback: true });
   if (!row) throw new Error('playback_grant_required');
   return { ...assertPlaybackFenceState(payload(row), auth, body, options), auth, row };
 }
@@ -4717,10 +4755,9 @@ async function actionListenSessionStart(event, body) {
     throw error;
   }
   await enforceRateLimit({ scope: 'listen_start', actor: playerId, limit: 40, windowMs: 60 * 1000 });
-  const [favoriteState, timezonePolicy] = await Promise.all([
-    kvGet(favoriteStateKey(playerId)).then(row => normalizeFavoriteState(payload(row), playerId)),
-    getTimezonePolicy(playerId)
-  ]);
+  const contextRows = await kvGetBatch([favoriteStateKey(playerId), timezonePolicyKey(playerId)]);
+  const favoriteState = normalizeFavoriteState(payload(contextRows.get(favoriteStateKey(playerId))), playerId);
+  const timezonePolicy = normalizeTimezonePolicy(payload(contextRows.get(timezonePolicyKey(playerId))), playerId);
   const favoriteOrder = Object.values(favoriteState.items || {})
     .filter(item => item.status === 'active')
     .sort((left, right) => num(left.addedAt) - num(right.addedAt) || left.uid.localeCompare(right.uid));
