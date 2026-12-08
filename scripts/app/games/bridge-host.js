@@ -1,3 +1,4 @@
+import { recordGameDiagnostic } from '../../core/cloud-usage-meter.js';
 import { requestSocialAction } from '../../core/social-session.js';
 import { getConfirmedListeningStats } from '../../analytics/confirmed-listening-stats.js';
 import { getLoyaltyState } from '../../analytics/loyalty-state.js';
@@ -297,6 +298,10 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     if (!alive || e.source !== iframe?.contentWindow) return;
     const d = e.data || {};
     if (d.kind !== 'vitrina:game' || d.bridgeId !== bridgeId) return;
+    if (d.type === 'GC_DIAGNOSTIC') {
+      recordGameDiagnostic(d.payload);
+      return;
+    }
     if (d.type === 'GC_SIGNALING_REQUEST') {
       handleSignalingRequest(d.payload || {});
       return;

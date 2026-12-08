@@ -1,3 +1,38 @@
+// Local bounded game diagnostics. Never stores RPC bodies, SDP, candidates or identifiers.
+const gameEvents = [];
+let gameDropped = 0;
+let gameRateAt = 0;
+let gameRateCount = 0;
+const gameStages = new Set(['rpc_result', 'rpc_send', 'network_status']);
+export const recordGameDiagnostic = input => {
+  if (!input || !gameStages.has(input.stage)) return;
+  const at = Date.now();
+  if (at - gameRateAt >= 1000) { gameRateAt = at; gameRateCount = 0; }
+  if (++gameRateCount > 30) { gameDropped++; return; }
+  const row = { at, source: 'game_network', revision: input.revision === '20261208-diagnostics-8' ? input.revision : 'unknown',
+    stage: input.stage,
+    action: /^[a-z_]{1,64}$/.test(input.action || '') ? input.action : '',
+    outcome: ['ok','error','timeout','start'].includes(input.outcome) ? input.outcome : '',
+    code: ['data_clone_error','post_message_failed','rpc_rejected','rpc_timeout','bridge_missing'].includes(input.code) ? input.code : '',
+    label: ["waiting", "connecting", "transport connected", "online", "closed", "reconnecting", "ice failed", "send offer", "offer sent", "offer received", "send answer", "answer sent", "answer received", "send ice", "ice sent", "ice received", "ice retry", "signal retry", "signal wait", "signaling degraded", "presence degraded", "lan waiting", "lan connecting", "ice gathering slow"].includes(input.label) ? input.label : 'other',
+    role: ['host','guest'].includes(input.role) ? input.role : '',
+    peerState: ['new','connecting','connected','disconnected','failed','closed'].includes(input.peerState) ? input.peerState : '',
+    channelState: ['connecting','open','closing','closed'].includes(input.channelState) ? input.channelState : '',
+    online: input.online === true,
+    status: Number.isFinite(input.status) ? Math.max(0, Math.min(599, input.status)) : 0,
+    durationMs: Number.isFinite(input.durationMs) ? Math.max(0, Math.min(3600000, Math.round(input.durationMs))) : 0 };
+  if (gameEvents.length >= 300) { gameEvents.shift(); gameDropped++; }
+  gameEvents.push(row);
+  // Existing console refresh is throttled by its subscriber.
+  window.dispatchEvent(new CustomEvent('cloud-usage:updated'));
+};
+export const getGameDiagnostics = () => ({
+  schema: 'vi3-game-diagnostics-v1', scope: 'game_network_bridge_only',
+  retention: 'current_page_memory_only', capacity: 300, dropped: gameDropped,
+  errors: gameEvents.filter(row => ['error','timeout'].includes(row.outcome)).length,
+  events: gameEvents.map(row => ({ ...row }))
+});
+
 // Privacy-safe измеритель наблюдаемых Yandex Cloud операций.
 // Хранит только скользящее окно 24 часа и никогда не сохраняет body,
 // headers, OAuth token, social session, playerId, friendId или track UID.
@@ -688,6 +723,7 @@ export const buildCloudUsageReport = async () => {
       backupBlockReason: safe(backupScheduler?.blockReason),
       backupBlockUntil: number(backupScheduler?.blockUntil)
     },
+    gameDiagnostics: getGameDiagnostics(),
     cloudUsage: snapshot
   };
 };
@@ -718,6 +754,8 @@ export const copyCloudUsageReport = async () => {
 };
 
 export const resetCloudUsage = () => {
+  gameEvents.length = 0;
+  gameDropped = 0;
   state = empty();
   maxInFlight = inFlight;
   saveState();
@@ -808,6 +846,8 @@ export const initCloudNetworkObserver = () => {
 };
 
 window.CloudUsageMeter = {
+  recordGameDiagnostic,
+  getGameDiagnostics,
   getSnapshot: getCloudUsageSnapshot,
   getTrafficSummary: getCloudTrafficSummary,
   buildReport: buildCloudUsageReport,

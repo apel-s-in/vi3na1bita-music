@@ -1,4 +1,4 @@
-import { copyCloudUsageReport, downloadCloudUsageReport, getCloudUsageSnapshot, resetCloudUsage } from '../../core/cloud-usage-meter.js';
+import { getGameDiagnostics, copyCloudUsageReport, downloadCloudUsageReport, getCloudUsageSnapshot, resetCloudUsage } from '../../core/cloud-usage-meter.js';
 
 const esc = value => window.Utils?.escapeHtml?.(String(value || '')) || String(value || '');
 const bytes = value => window.Utils?.fmt?.bytes?.(Number(value || 0)) || `${Number(value || 0)} B`;
@@ -18,6 +18,7 @@ export const bindConsoleSettingsSection = root => {
   const render = () => {
     if (document.hidden || consoleRoot.closest('#set-console')?.offsetParent === null) return;
     const snapshot = getCloudUsageSnapshot();
+    const game = getGameDiagnostics();
     const activity = window.AppActivity?.getState?.() || {};
     const from = new Date(snapshot.observedFromAt).toLocaleString('ru-RU');
     const until = new Date(snapshot.observedUntilAt).toLocaleString('ru-RU');
@@ -54,6 +55,10 @@ export const bindConsoleSettingsSection = root => {
       <details class="cloud-console-unknown" open><summary>Автоматические диагностические находки</summary><ul>${renderFindings(snapshot.diagnostics.findings)}</ul></details>
       <details class="cloud-console-unknown"><summary>Что невозможно точно определить на устройстве</summary><ul>${snapshot.unknown.map(item => `<li>${esc(item)}</li>`).join('')}</ul></details>
       <div class="cloud-console-note cloud-console-note--warn">JSON-экспорт содержит безопасную хронологию, action patterns, initiator-файлы, quiet/hidden context, очереди и server metadata. Перед отправкой можно открыть файл обычным текстовым редактором.</div>
+      <details class="cloud-console-unknown"><summary>Диагностика игрового моста: ${game.events.length} событий · ошибок ${game.errors} · вытеснено/ограничено ${game.dropped}</summary>
+        <p>Отдельно от HTTP-ошибок. Текущая страница, максимум 300 событий. Не полный журнал приложения. Входит в «Скачать JSON».</p>
+        <ul>${game.events.slice(-12).map(item => `<li>${esc(new Date(item.at).toLocaleTimeString('ru-RU'))} · ${esc(item.stage)} · ${esc(item.action || item.label)} · ${esc(item.outcome)} ${esc(item.code)} · ${esc(item.peerState)} / ${esc(item.channelState)}</li>`).join('') || '<li>Событий пока нет. Откройте игру и повторите подключение после обновления всех компонентов.</li>'}</ul>
+      </details>
       <div class="om-actions">
         <button type="button" class="om-btn om-btn--primary" data-cloud-console-export>Скачать JSON</button>
         <button type="button" class="om-btn om-btn--outline" data-cloud-console-copy>Копировать JSON</button>
