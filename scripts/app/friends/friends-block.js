@@ -18,13 +18,15 @@ let _unread = {};
 let _pushBusy = false;
 let _pushFails = 0;
 let _heartbeatBusy = false;
+let _lastHeartbeatAt = 0;
+let _lastPushPollAt = 0;
 const FRIENDS_KEY = '__friends__';
 const _embeddedFriendsContexts = new Set();
 const isFriendsSectionActive = () => W.AlbumsManager?.getCurrentAlbum?.() === (W.APP_CONFIG?.SPECIAL_FRIENDS_KEY || FRIENDS_KEY);
 const isFriendsRuntimeActive = () => isFriendsSectionActive() || _embeddedFriendsContexts.size > 0;
 const stopFriendsBackgroundTasks = () => {
   clearTimeout(_pushTimer);
-  clearInterval(_heartbeatTimer);
+  clearTimeout(_heartbeatTimer);
   _pushTimer = 0;
   _heartbeatTimer = 0;
 };
@@ -308,15 +310,26 @@ const handlePushes = async items => {
   }
 };
 const startPresenceHeartbeat = () => {
-  clearInterval(_heartbeatTimer);
+  clearTimeout(_heartbeatTimer);
   _heartbeatTimer = 0;
   if (D.hidden || !isFriendsRuntimeActive() || !_core?.isReady?.() || _heartbeatBusy) return;
+  const intervalMs = 60000;
+  const remainingMs = Math.max(0, intervalMs - (Date.now() - _lastHeartbeatAt));
+  if (remainingMs > 0) {
+    _heartbeatTimer = setTimeout(() => {
+      _heartbeatTimer = 0;
+      startPresenceHeartbeat();
+    }, remainingMs);
+    return;
+  }
+  _lastHeartbeatAt = Date.now();
   _heartbeatBusy = true;
   _core
     .heartbeat({ gameId: '', roomId: '' })
     .catch(() => null)
     .finally(() => {
       _heartbeatBusy = false;
+      if (!D.hidden && isFriendsRuntimeActive()) startPresenceHeartbeat();
     });
 };
 const syncWebPushIfAllowed = async () => {
@@ -351,16 +364,21 @@ const recoverPendingPushes = async () => {
   }
 };
 const startPushPolling = () => {
-  clearTimeout(_pushTimer);
+  if (_pushTimer) return;
   const loop = async () => {
-    if (D.hidden || !isFriendsRuntimeActive() || !_core?.isReady?.()) {
-      stopFriendsBackgroundTasks();
+    _pushTimer = 0;
+    if (D.hidden || !isFriendsRuntimeActive() || !_core?.isReady?.()) return;
+    const intervalMs = _webPushReady ? 10 * 60 * 1000 : Math.min(90000, 60000 + _pushFails * 15000);
+    const remainingMs = Math.max(0, intervalMs - (Date.now() - _lastPushPollAt));
+    if (remainingMs > 0) {
+      _pushTimer = setTimeout(loop, remainingMs);
       return;
     }
+    _lastPushPollAt = Date.now();
     await recoverPendingPushes();
-    clearTimeout(_pushTimer);
-    const delay = _webPushReady ? 10 * 60 * 1000 : Math.min(90000, 60000 + _pushFails * 15000);
-    _pushTimer = setTimeout(loop, delay);
+    if (D.hidden || !isFriendsRuntimeActive() || !_core?.isReady?.()) return;
+    const nextIntervalMs = _webPushReady ? 10 * 60 * 1000 : Math.min(90000, 60000 + _pushFails * 15000);
+    _pushTimer = setTimeout(loop, nextIntervalMs);
   };
   loop();
 };
@@ -592,7 +610,6 @@ export const mountFriendsBlock = async ({ container } = {}) => {
       const friendsKey = W.APP_CONFIG?.SPECIAL_FRIENDS_KEY || FRIENDS_KEY;
       if (event.detail?.key !== friendsKey && !_embeddedFriendsContexts.size) {
         stopFriendsBackgroundTasks();
-        _core?.invalidateFriendsSnapshot?.('friends_screen_closed');
         return;
       }
       resumeFriendsBackgroundTasks();
