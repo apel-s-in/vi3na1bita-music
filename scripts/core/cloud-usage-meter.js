@@ -3,13 +3,13 @@ const gameEvents = [];
 let gameDropped = 0;
 let gameRateAt = 0;
 let gameRateCount = 0;
-const gameStages = new Set(['rpc_result', 'rpc_send', 'network_status']);
+const gameStages = new Set(['rpc_result', 'rpc_send', 'network_status', 'host_rpc', 'host_ready']);
 export const recordGameDiagnostic = input => {
   if (!input || !gameStages.has(input.stage)) return;
   const at = Date.now();
   if (at - gameRateAt >= 1000) { gameRateAt = at; gameRateCount = 0; }
   if (++gameRateCount > 30) { gameDropped++; return; }
-  const row = { at, source: 'game_network', revision: input.revision === '20261208-diagnostics-8' ? input.revision : 'unknown',
+  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9'].includes(input.revision) ? input.revision : 'unknown',
     stage: input.stage,
     action: /^[a-z_]{1,64}$/.test(input.action || '') ? input.action : '',
     outcome: ['ok','error','timeout','start'].includes(input.outcome) ? input.outcome : '',
@@ -27,7 +27,7 @@ export const recordGameDiagnostic = input => {
   window.dispatchEvent(new CustomEvent('cloud-usage:updated'));
 };
 export const getGameDiagnostics = () => ({
-  schema: 'vi3-game-diagnostics-v1', scope: 'game_network_bridge_only',
+  schema: 'vi3-game-diagnostics-v2', hostObserved: gameEvents.some(row => row.stage === 'host_ready' || row.stage === 'host_rpc'), networkObserved: gameEvents.some(row => row.stage === 'network_status'), scope: 'game_network_bridge_only',
   retention: 'current_page_memory_only', capacity: 300, dropped: gameDropped,
   errors: gameEvents.filter(row => ['error','timeout'].includes(row.outcome)).length,
   events: gameEvents.map(row => ({ ...row }))

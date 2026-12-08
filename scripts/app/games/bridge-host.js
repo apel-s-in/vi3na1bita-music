@@ -152,6 +152,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     signalingQueue = run.catch(() => null);
     return run;
   };
+  try { recordGameDiagnostic({ revision: '20261208-diagnostics-9', stage: 'host_ready', outcome: 'ok' }); } catch {}
   const capabilities = Object.freeze({ tower: crypto.randomUUID(), war_hearts: crypto.randomUUID() });
   const capabilityScopes = new Map([
     [capabilities.tower, 'tower'],
@@ -254,6 +255,13 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     }
 
     activeSignalingRequests.add(requestId);
+    const startedAt = Date.now();
+    const traceRpc = (outcome, status) => {
+      try {
+        recordGameDiagnostic({ revision: '20261208-diagnostics-9', stage: 'host_rpc',
+          action, outcome, status, durationMs: Date.now() - startedAt });
+      } catch {} // observability must never reject a game request
+    };
 
     try {
       const data = normalizeRpcPayload(payload?.data);
@@ -275,6 +283,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
         }).catch(() => null);
       }
 
+      traceRpc('ok', 200);
       send('GC_SIGNALING_RESPONSE', {
         requestId,
         ok: true,
@@ -282,6 +291,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
         result
       });
     } catch (error) {
+      traceRpc('error', Number(error?.status || 500));
       send('GC_SIGNALING_RESPONSE', {
         requestId,
         ok: false,
