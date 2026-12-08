@@ -1420,7 +1420,7 @@ async function readPlaybackAuthRows(event, body, { includePlayback = false, incl
   // Prefetch only this request's active listening row. It is used for the first
   // session CAS only; retries must read a fresh row. Keep the body device key
   // because resolveListenSessionRow validates it independently of token claims.
-  const listenActiveRowKey = includeListenActive && playbackKey && requestedDeviceId
+  const listenActiveRowKey = includeListenActive && deviceKey && requestedDeviceId
     ? listenActiveKey(claims.sub, requestedDeviceId) : '';
   const rows = await kvGetBatch([playerKey, deviceKey, playbackKey, listenActiveRowKey].filter(Boolean));
   // Preserve validation order, including legacy sessions without a device claim.
@@ -4897,14 +4897,14 @@ async function actionListenSessionHeartbeat(event, body) {
   throw new Error('listen_heartbeat_conflict');
 }
 async function actionListenSessionComplete(event, body) {
-  const auth = await requirePlaybackDevice(event, body);
+  const { auth, listenActiveRows } = await readPlaybackAuthRows(event, body, { includeListenActive: true });
   const { playerId } = auth;
   const sessionId = sanitizeId(body.sessionId, 120);
   if (!sessionId) {
     throw new Error('listen_session_required');
   }
   for (let attempt = 0; attempt < 10; attempt++) {
-    const resolved = await resolveListenSessionRow(playerId, sessionId, body.deviceId);
+    const resolved = await resolveListenSessionRow(playerId, sessionId, body.deviceId, attempt === 0 ? listenActiveRows : null);
     const row = resolved.row;
     const current = resolved.session;
     const useActive = resolved.active;
