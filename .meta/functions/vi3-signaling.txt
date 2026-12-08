@@ -990,6 +990,17 @@ async function kvCompareAndPut({ row, type = '', owner = '', expiresAt = 0, data
   if (!changed && usage) usage.casConflicts++;
   return changed;
 }
+// Atomic cleanup: an old completion must never delete a newer active session.
+// Match the exact payload that this request committed, not only its primary key.
+async function kvDeleteIfPayload(pk, expectedPayloadJson) {
+  if (!safe(pk) || !safe(expectedPayloadJson)) throw new Error('conditional_delete_payload_required');
+  await query(`
+    DECLARE $pk AS Utf8;
+    DECLARE $expected_payload_json AS Utf8;
+    DELETE FROM ${TABLE}
+    WHERE pk = $pk AND payload_json = $expected_payload_json;
+  `, { $pk: tvUtf8(pk), $expected_payload_json: tvUtf8(expectedPayloadJson) });
+}
 async function kvDelete(pk) {
   await query(
     `
@@ -4353,10 +4364,14 @@ async function finalizeLogicalListen(logicalRaw) {
   if (!logical.playerId || !logical.logicalSessionId || logical.status !== 'completed') return null;
   const receiptId = logical.fullReceiptId || `llr_${hash([logical.playerId, logical.logicalSessionId, logical.trackUid, logical.trackVersion].join(':')).slice(0, 36)}`;
   const receiptPk = listenReceiptKey(logical.playerId, receiptId);
-  const oldRow = await kvGet(receiptPk);
+  const progressPk = achievementProgressKey(logical.playerId);
+  // Fresh point reads after applyVerifiedListenTimeProgress has finished.
+  // Never reuse the pre-time-credit progress snapshot across that write.
+  const initialRows = await kvGetBatch([receiptPk, progressPk]);
+  const oldRow = initialRows.get(receiptPk) || null;
   const oldReceipt = payload(oldRow);
   if (oldReceipt.progressApplied === true) {
-    const progress = normalizeAchievementProgress(payload(await kvGet(achievementProgressKey(logical.playerId))), logical.playerId);
+    const progress = normalizeAchievementProgress(payload(initialRows.get(progressPk)), logical.playerId);
     return { receipt: oldReceipt, progress, rewards: { enabled: true, grants: [], wallet: null }, duplicate: true };
   }
   const requiredCoverageMs = Math.floor(logical.durationMs * LOGICAL_COVERAGE_REQUIRED_RATIO);
@@ -4411,7 +4426,7 @@ async function finalizeLogicalListen(logicalRaw) {
       await kvInsert({ pk: receiptPk, type: 'listenReceipt', owner: logical.playerId, expiresAt: Math.max(now(), logical.completedAt) + LISTEN_RECEIPT_RETENTION_MS, data: { ...receipt, progressApplied: false } });
     } catch {}
   }
-  const applied = await applyListenReceiptProgress(receipt);
+  const applied = await applyListenReceiptProgress(receipt, initialRows);
   const rewards = await reconcileAchievementRewards(logical.playerId, applied.progress);
   const completedReceipt = { ...receipt, progressApplied: true, rewardGranted: rewards.grants.length > 0, rewardAmount: rewards.grants.reduce((sum, grant) => sum + grant.amount, 0), rewardIds: rewards.grants.map(grant => grant.achievementId) };
   await kvPut({ pk: receiptPk, type: 'listenReceipt', owner: logical.playerId, expiresAt: Math.max(now(), logical.completedAt) + LISTEN_RECEIPT_RETENTION_MS, data: completedReceipt });
@@ -4920,10 +4935,12 @@ async function applyVerifiedListenTimeProgress(sessionRaw) {
   }
   throw new Error('listen_time_progress_conflict');
 }
-async function applyListenReceiptProgress(receipt) {
+async function applyListenReceiptProgress(receipt, initialRows = null) {
   const key = achievementProgressKey(receipt.playerId);
   for (let attempt = 0; attempt < 10; attempt++) {
-    let row = await kvGet(key);
+    // Use the checked snapshot for the first CAS only. A conflict means another
+    // writer changed statistics, so all retries read fresh progress.
+    let row = attempt === 0 && initialRows?.has(key) ? initialRows.get(key) : await kvGet(key);
     if (!row) {
       try {
         await kvInsert({ pk: key, type: 'achievementProgress', owner: receipt.playerId, data: normalizeAchievementProgress({}, receipt.playerId) });
@@ -5338,7 +5355,7 @@ async function actionListenSessionComplete(event, body) {
       await persistListenSession(completed);
     }
     const finalized = await finalizeListenSession(completed);
-    if (useActive) await kvDelete(listenActiveKey(playerId, completed.deviceId)).catch(() => null);
+    if (useActive) await kvDeleteIfPayload(listenActiveKey(playerId, completed.deviceId), JSON.stringify(completed)).catch(() => null);
     const loyalty = finalized.receipt.valid === true ? await applyLoyaltyActivity(playerId, { activityId: `loyalty:listen:${sessionId}`, kind: 'listening', deviceId: completed.deviceId }) : null;
     return {
       ok: true,
