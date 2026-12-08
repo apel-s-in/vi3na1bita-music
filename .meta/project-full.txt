@@ -12040,6 +12040,11 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       return;
     }
     if (d.type === 'GC_SAVE_DATA') {
+      const requestId = safe(d.payload?.requestId).slice(0, 80);
+      const traceSave = (ok, status) => {
+        try { recordGameDiagnostic({ revision: '20261208-recovery-10', stage: 'host_save', action: 'game_save', outcome: ok ? 'ok' : 'error', status }); } catch {}
+        if (requestId) send('GC_SAVE_RESPONSE', { requestId, ok, status });
+      };
       try {
         requireCapability(d.payload, ['war_hearts']);
         const save = validateGameSave(d.payload);
@@ -12051,8 +12056,10 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
         if (['presets', 'uiSettings', 'matchDraft'].includes(save.key)) {
           import('../../analytics/backup-domain-state.js').then(module => module.recordSafeGameState?.(save)).catch(() => null);
         }
+        traceSave(true, 200);
         sendSnapshot();
       } catch (error) {
+        traceSave(false, Number(error?.status || 500));
         console.warn('[GameBridge] save rejected:', error?.message || error);
       }
       return;
@@ -19357,13 +19364,13 @@ const gameEvents = [];
 let gameDropped = 0;
 let gameRateAt = 0;
 let gameRateCount = 0;
-const gameStages = new Set(['rpc_result', 'rpc_send', 'network_status', 'host_rpc', 'host_ready']);
+const gameStages = new Set(['rpc_result', 'rpc_send', 'network_status', 'host_rpc', 'host_ready', 'host_save']);
 export const recordGameDiagnostic = input => {
   if (!input || !gameStages.has(input.stage)) return;
   const at = Date.now();
   if (at - gameRateAt >= 1000) { gameRateAt = at; gameRateCount = 0; }
   if (++gameRateCount > 30) { gameDropped++; return; }
-  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9'].includes(input.revision) ? input.revision : 'unknown',
+  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10'].includes(input.revision) ? input.revision : 'unknown',
     stage: input.stage,
     action: /^[a-z_]{1,64}$/.test(input.action || '') ? input.action : '',
     outcome: ['ok','error','timeout','start'].includes(input.outcome) ? input.outcome : '',
