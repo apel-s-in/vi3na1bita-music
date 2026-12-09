@@ -147,12 +147,20 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
   const activeFriendsRequests = new Set();
   const activeSignalingRequests = new Set();
   let signalingQueue = Promise.resolve();
+  let queueDepth = 0;
+  let gameRetryAt = 0;
   const enqueueSignaling = task => {
-    const run = signalingQueue.then(task, task);
+    if (queueDepth >= 12) return Promise.reject(Object.assign(new Error('game_rpc_backpressure'), { status: 429 }));
+    const enqueuedAt = Date.now();
+    queueDepth++;
+    const run = signalingQueue.then(() => {
+      if (!alive || Date.now() - enqueuedAt > 15000) throw Object.assign(new Error('game_rpc_expired'), { status: 408 });
+      return task();
+    });
     signalingQueue = run.catch(() => null);
-    return run;
+    return run.finally(() => { queueDepth--; });
   };
-  try { recordGameDiagnostic({ revision: '20261208-diagnostics-9', stage: 'host_ready', outcome: 'ok' }); } catch {}
+  try { recordGameDiagnostic({ revision: '20261210-room-lifecycle-12', stage: 'host_ready', outcome: 'ok' }); } catch {}
   const capabilities = Object.freeze({ tower: crypto.randomUUID(), war_hearts: crypto.randomUUID() });
   const capabilityScopes = new Map([
     [capabilities.tower, 'tower'],
@@ -256,18 +264,19 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
 
     activeSignalingRequests.add(requestId);
     const startedAt = Date.now();
-    const traceRpc = (outcome, status) => {
+    const traceRpc = (outcome, status, code = '') => {
       try {
-        recordGameDiagnostic({ revision: '20261208-diagnostics-9', stage: 'host_rpc',
-          action, outcome, status, durationMs: Date.now() - startedAt });
+        recordGameDiagnostic({ revision: '20261210-room-lifecycle-12', stage: 'host_rpc',
+          action, outcome, status, code, queueDepth, retryInMs: Math.max(0, gameRetryAt - Date.now()), durationMs: Date.now() - startedAt });
       } catch {} // observability must never reject a game request
     };
 
     try {
       const data = normalizeRpcPayload(payload?.data);
-      const result = await enqueueSignaling(() =>
-        requestSocialAction(action, data)
-      );
+      const result = await enqueueSignaling(() => {
+        if (Date.now() < gameRetryAt) throw Object.assign(new Error('social_server_backoff_active'), { status: 429, retryAt: gameRetryAt });
+        return requestSocialAction(action, data);
+      });
 
       if (
         action === 'ranked_stake_prepare' ||
@@ -283,6 +292,11 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
         }).catch(() => null);
       }
 
+      if (result?.match) {
+        recordGameDiagnostic({ revision: '20261210-room-lifecycle-12', stage: 'lifecycle', action, outcome: 'ok',
+          matchStatus: result.match.status, economyStatus: result.match.economy?.status,
+          remainingMs: Math.max(0, Number(result.match.preparationDeadlineAt || 0) - Date.now()) });
+      }
       traceRpc('ok', 200);
       send('GC_SIGNALING_RESPONSE', {
         requestId,
@@ -291,14 +305,14 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
         result
       });
     } catch (error) {
-      traceRpc('error', Number(error?.status || 500));
+      if (Number(error?.status) === 429) gameRetryAt = Math.max(gameRetryAt, Number(error?.retryAt) || Date.now() + 5000);
+      traceRpc('error', Number(error?.status || 500), safe(error?.message));
       send('GC_SIGNALING_RESPONSE', {
         requestId,
         ok: false,
         status: Number(error?.status || 500),
-        error: safe(
-          error?.message || 'game_rpc_failed'
-        )
+        retryAt: gameRetryAt,
+        error: safe(error?.message || 'game_rpc_failed')
       });
     } finally {
       activeSignalingRequests.delete(requestId);
@@ -327,10 +341,19 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       } catch {}
       return;
     }
+    if (d.type === 'GC_CLEAR_JOIN_INTENT') {
+      try {
+        requireCapability(d.payload, ['war_hearts']);
+        const url = new URL(W.location.href);
+        ['join','inviteFriend','room','roomId','roomSecret','code'].forEach(key => url.searchParams.delete(key));
+        W.history.replaceState(W.history.state, '', url.href);
+      } catch {}
+      return;
+    }
     if (d.type === 'GC_SAVE_DATA') {
       const requestId = safe(d.payload?.requestId).slice(0, 80);
       const traceSave = (ok, status) => {
-        try { recordGameDiagnostic({ revision: '20261208-recovery-10', stage: 'host_save', action: 'game_save', outcome: ok ? 'ok' : 'error', status }); } catch {}
+        try { recordGameDiagnostic({ revision: '20261210-room-lifecycle-12', stage: 'host_save', action: 'game_save', outcome: ok ? 'ok' : 'error', status }); } catch {}
         if (requestId) send('GC_SAVE_RESPONSE', { requestId, ok, status });
       };
       try {

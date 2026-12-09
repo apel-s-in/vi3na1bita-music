@@ -1,19 +1,25 @@
+const gameSafeCodes = new Set(["ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
 // Local bounded game diagnostics. Never stores RPC bodies, SDP, candidates or identifiers.
 const gameEvents = [];
 let gameDropped = 0;
 let gameRateAt = 0;
 let gameRateCount = 0;
-const gameStages = new Set(['rpc_result', 'rpc_send', 'network_status', 'host_rpc', 'host_ready', 'host_save']);
+const gameStages = new Set(['rpc_result', 'rpc_send', 'network_status', 'host_rpc', 'host_ready', 'host_save', 'lifecycle', 'signal_policy', 'recovery']);
 export const recordGameDiagnostic = input => {
   if (!input || !gameStages.has(input.stage)) return;
   const at = Date.now();
   if (at - gameRateAt >= 1000) { gameRateAt = at; gameRateCount = 0; }
   if (++gameRateCount > 30) { gameDropped++; return; }
-  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10'].includes(input.revision) ? input.revision : 'unknown',
+  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10', '20261210-room-lifecycle-12'].includes(input.revision) ? input.revision : 'unknown',
     stage: input.stage,
+    matchStatus: ['pending','forfeit_pending','settling','settled','forfeited','aborted','disputed','refunded'].includes(input.matchStatus) ? input.matchStatus : '',
+    economyStatus: ['locking','funded','paying','paid','refunding','refunded','not_required'].includes(input.economyStatus) ? input.economyStatus : '',
+    remainingMs: Math.min(86400000, Math.max(0, Number(input.remainingMs) || 0)),
+    queueDepth: Math.min(1000, Math.max(0, Number(input.queueDepth) || 0)),
+    retryInMs: Math.min(3600000, Math.max(0, Number(input.retryInMs) || 0)),
     action: /^[a-z_]{1,64}$/.test(input.action || '') ? input.action : '',
     outcome: ['ok','error','timeout','start'].includes(input.outcome) ? input.outcome : '',
-    code: ['data_clone_error','post_message_failed','rpc_rejected','rpc_timeout','bridge_missing'].includes(input.code) ? input.code : '',
+    code: gameSafeCodes.has(input.code) ? input.code : ['data_clone_error','post_message_failed','rpc_rejected','rpc_timeout','bridge_missing'].includes(input.code) ? input.code : '',
     label: ["waiting", "connecting", "transport connected", "online", "closed", "reconnecting", "ice failed", "send offer", "offer sent", "offer received", "send answer", "answer sent", "answer received", "send ice", "ice sent", "ice received", "ice retry", "signal retry", "signal wait", "signaling degraded", "presence degraded", "lan waiting", "lan connecting", "ice gathering slow"].includes(input.label) ? input.label : 'other',
     role: ['host','guest'].includes(input.role) ? input.role : '',
     peerState: ['new','connecting','connected','disconnected','failed','closed'].includes(input.peerState) ? input.peerState : '',
@@ -31,6 +37,20 @@ export const getGameDiagnostics = () => ({
   retention: 'current_page_memory_only', capacity: 300, dropped: gameDropped,
   errors: gameEvents.filter(row => ['error','timeout'].includes(row.outcome)).length,
   events: gameEvents.map(row => ({ ...row }))
+});
+
+// Read-only, local console view; causes no requests.
+window.vi3GameDebug = Object.freeze({
+  snapshot: () => getGameDiagnostics(),
+  table: () => { const report = getGameDiagnostics(); console.table(report.events); return report; },
+  summary: () => {
+    const report = getGameDiagnostics();
+    return { revision: '20261210-room-lifecycle-12', errors: report.errors, dropped: report.dropped,
+      blockers: [...new Set(report.events.filter(e => e.outcome === 'error').map(e => e.code || `http_${e.status}`))],
+      lastError: report.events.filter(e => ['error','timeout'].includes(e.outcome)).slice(-1)[0] || null,
+      transport: report.events.filter(e => e.stage === 'network_status').slice(-1)[0] || null,
+      signaling: report.events.filter(e => e.stage === 'signal_policy').slice(-1)[0] || null };
+  }
 });
 
 // Privacy-safe измеритель наблюдаемых Yandex Cloud операций.

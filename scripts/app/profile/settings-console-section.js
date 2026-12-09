@@ -19,6 +19,15 @@ export const bindConsoleSettingsSection = root => {
     if (document.hidden || consoleRoot.closest('#set-console')?.offsetParent === null) return;
     const snapshot = getCloudUsageSnapshot();
     const game = getGameDiagnostics();
+    const lastError = game.events.filter(e => e.outcome === 'error').slice(-1)[0];
+    const lifecycle = game.events.filter(e => e.stage === 'lifecycle').slice(-1)[0];
+    const policy = game.events.filter(e => e.stage === 'signal_policy').slice(-1)[0];
+    const advice = lastError?.code === 'wallet_payout_lock_missing'
+      ? 'Выплата не подтверждена: нет блокировки ставки. Не сбрасывать кошелёк; нужна проверка escrow и операций матча.'
+      : lastError?.status === 429 ? 'Ограничение запросов: проверьте cooldown и очередь; не нажимайте готовность многократно.'
+      : lastError?.code === 'ranked_escrow_not_funded' ? 'Не подтверждены обе ставки. RPS не должен отправляться до funded.'
+      : lastError?.code === 'ranked_rps_choice_unavailable' ? 'Сервер уже принял выбор RPS, но на странице нет его секрета. Новый commit не отправляется; отмените подготовку.'
+      : 'Сопоставьте HTTP-код, безопасный код причины, этап матча и состояние DataChannel. Пустой код не означает отсутствие ошибки.';
     const activity = window.AppActivity?.getState?.() || {};
     const from = new Date(snapshot.observedFromAt).toLocaleString('ru-RU');
     const until = new Date(snapshot.observedUntilAt).toLocaleString('ru-RU');
@@ -57,7 +66,11 @@ export const bindConsoleSettingsSection = root => {
       <div class="cloud-console-note cloud-console-note--warn">JSON-экспорт содержит безопасную хронологию, action patterns, initiator-файлы, quiet/hidden context, очереди и server metadata. Перед отправкой можно открыть файл обычным текстовым редактором.</div>
       <details class="cloud-console-unknown"><summary>Диагностика игрового моста: ${game.events.length} событий · ошибок ${game.errors} · вытеснено/ограничено ${game.dropped}</summary>
         <p>Отдельно от HTTP-ошибок. Текущая страница, максимум 300 событий. Не полный журнал приложения. Входит в «Скачать JSON».</p>
-        <ul>${game.events.slice(-12).map(item => `<li>${esc(new Date(item.at).toLocaleTimeString('ru-RU'))} · ${esc(item.stage)} · ${esc(item.action || item.label)} · ${esc(item.outcome)} ${esc(item.code)} · ${esc(item.peerState)} / ${esc(item.channelState)}</li>`).join('') || '<li>Событий пока нет. Откройте игру и повторите подключение после обновления всех компонентов.</li>'}</ul>
+        <p><b>Последний блокер:</b> ${esc(lastError?.action || 'не зафиксирован')} · HTTP ${esc(lastError?.status || '—')} · ${esc(lastError?.code || '—')}</p>
+        <p>${esc(advice)}</p>
+        <p>Матч: ${esc(lifecycle?.matchStatus || 'не наблюдался')} · ставка: ${esc(lifecycle?.economyStatus || 'не наблюдалась')} · на последнем ответе оставалось ${Math.ceil((lifecycle?.remainingMs || 0) / 1000)} с подготовки.</p>
+        <p>Signaling: ${policy?.online ? 'polling остановлен, P2P открыт' : 'подключение/восстановление либо ещё нет событий'}. Ревизия: ${esc(game.events.slice(-1)[0]?.revision || 'нет')}.</p>
+        <ul>${game.events.slice(-20).map(item => `<li>${esc(new Date(item.at).toLocaleTimeString('ru-RU'))} · ${esc(item.stage)} · ${esc(item.action || item.label)} · ${esc(item.outcome)} HTTP ${esc(item.status)} ${esc(item.code)} · очередь ${esc(item.queueDepth)} · cooldown ${Math.ceil((item.retryInMs || 0) / 1000)} с · ${esc(item.peerState)} / ${esc(item.channelState)}</li>`).join('') || '<li>Событий пока нет. Откройте игру и повторите подключение после обновления всех компонентов.</li>'}</ul>
       </details>
       <div class="om-actions">
         <button type="button" class="om-btn om-btn--primary" data-cloud-console-export>Скачать JSON</button>
