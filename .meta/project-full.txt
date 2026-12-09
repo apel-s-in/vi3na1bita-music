@@ -1797,7 +1797,12 @@ const cachedStatic = async (request, mirrored) => {
 
 self.addEventListener('install', e => e.waitUntil((async () => {
   const cache = await caches.open(CORE_CACHE);
-  const assets = [...new Set(STATIC_ASSETS)];
+  // 20261210-room-lifecycle-12: same cache namespace, refresh patched modules and fill only missing shell entries.
+  const gamePatchAssets = new Set(["./scripts/app/games/bridge-host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/app/profile/settings-console-section.js"].map(norm));
+  const assets = [];
+  for (const asset of new Set(STATIC_ASSETS)) {
+    if (gamePatchAssets.has(norm(asset)) || !(await cache.match(new Request(norm(asset))))) assets.push(asset);
+  }
   const total = assets.length;
   const concurrency = Math.min(6, total);
   let cursor = 0;
@@ -11859,12 +11864,20 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
   const activeFriendsRequests = new Set();
   const activeSignalingRequests = new Set();
   let signalingQueue = Promise.resolve();
+  let queueDepth = 0;
+  let gameRetryAt = 0;
   const enqueueSignaling = task => {
-    const run = signalingQueue.then(task, task);
+    if (queueDepth >= 12) return Promise.reject(Object.assign(new Error('game_rpc_backpressure'), { status: 429 }));
+    const enqueuedAt = Date.now();
+    queueDepth++;
+    const run = signalingQueue.then(() => {
+      if (!alive || Date.now() - enqueuedAt > 15000) throw Object.assign(new Error('game_rpc_expired'), { status: 408 });
+      return task();
+    });
     signalingQueue = run.catch(() => null);
-    return run;
+    return run.finally(() => { queueDepth--; });
   };
-  try { recordGameDiagnostic({ revision: '20261208-diagnostics-9', stage: 'host_ready', outcome: 'ok' }); } catch {}
+  try { recordGameDiagnostic({ revision: '20261210-room-lifecycle-12', stage: 'host_ready', outcome: 'ok' }); } catch {}
   const capabilities = Object.freeze({ tower: crypto.randomUUID(), war_hearts: crypto.randomUUID() });
   const capabilityScopes = new Map([
     [capabilities.tower, 'tower'],
@@ -11968,18 +11981,19 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
 
     activeSignalingRequests.add(requestId);
     const startedAt = Date.now();
-    const traceRpc = (outcome, status) => {
+    const traceRpc = (outcome, status, code = '') => {
       try {
-        recordGameDiagnostic({ revision: '20261208-diagnostics-9', stage: 'host_rpc',
-          action, outcome, status, durationMs: Date.now() - startedAt });
+        recordGameDiagnostic({ revision: '20261210-room-lifecycle-12', stage: 'host_rpc',
+          action, outcome, status, code, queueDepth, retryInMs: Math.max(0, gameRetryAt - Date.now()), durationMs: Date.now() - startedAt });
       } catch {} // observability must never reject a game request
     };
 
     try {
       const data = normalizeRpcPayload(payload?.data);
-      const result = await enqueueSignaling(() =>
-        requestSocialAction(action, data)
-      );
+      const result = await enqueueSignaling(() => {
+        if (Date.now() < gameRetryAt) throw Object.assign(new Error('social_server_backoff_active'), { status: 429, retryAt: gameRetryAt });
+        return requestSocialAction(action, data);
+      });
 
       if (
         action === 'ranked_stake_prepare' ||
@@ -11995,6 +12009,11 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
         }).catch(() => null);
       }
 
+      if (result?.match) {
+        recordGameDiagnostic({ revision: '20261210-room-lifecycle-12', stage: 'lifecycle', action, outcome: 'ok',
+          matchStatus: result.match.status, economyStatus: result.match.economy?.status,
+          remainingMs: Math.max(0, Number(result.match.preparationDeadlineAt || 0) - Date.now()) });
+      }
       traceRpc('ok', 200);
       send('GC_SIGNALING_RESPONSE', {
         requestId,
@@ -12003,14 +12022,14 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
         result
       });
     } catch (error) {
-      traceRpc('error', Number(error?.status || 500));
+      if (Number(error?.status) === 429) gameRetryAt = Math.max(gameRetryAt, Number(error?.retryAt) || Date.now() + 5000);
+      traceRpc('error', Number(error?.status || 500), safe(error?.message));
       send('GC_SIGNALING_RESPONSE', {
         requestId,
         ok: false,
         status: Number(error?.status || 500),
-        error: safe(
-          error?.message || 'game_rpc_failed'
-        )
+        retryAt: gameRetryAt,
+        error: safe(error?.message || 'game_rpc_failed')
       });
     } finally {
       activeSignalingRequests.delete(requestId);
@@ -12039,10 +12058,19 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       } catch {}
       return;
     }
+    if (d.type === 'GC_CLEAR_JOIN_INTENT') {
+      try {
+        requireCapability(d.payload, ['war_hearts']);
+        const url = new URL(W.location.href);
+        ['join','inviteFriend','room','roomId','roomSecret','code'].forEach(key => url.searchParams.delete(key));
+        W.history.replaceState(W.history.state, '', url.href);
+      } catch {}
+      return;
+    }
     if (d.type === 'GC_SAVE_DATA') {
       const requestId = safe(d.payload?.requestId).slice(0, 80);
       const traceSave = (ok, status) => {
-        try { recordGameDiagnostic({ revision: '20261208-recovery-10', stage: 'host_save', action: 'game_save', outcome: ok ? 'ok' : 'error', status }); } catch {}
+        try { recordGameDiagnostic({ revision: '20261210-room-lifecycle-12', stage: 'host_save', action: 'game_save', outcome: ok ? 'ok' : 'error', status }); } catch {}
         if (requestId) send('GC_SAVE_RESPONSE', { requestId, ok, status });
       };
       try {
@@ -14452,6 +14480,15 @@ export const bindConsoleSettingsSection = root => {
     if (document.hidden || consoleRoot.closest('#set-console')?.offsetParent === null) return;
     const snapshot = getCloudUsageSnapshot();
     const game = getGameDiagnostics();
+    const lastError = game.events.filter(e => e.outcome === 'error').slice(-1)[0];
+    const lifecycle = game.events.filter(e => e.stage === 'lifecycle').slice(-1)[0];
+    const policy = game.events.filter(e => e.stage === 'signal_policy').slice(-1)[0];
+    const advice = lastError?.code === 'wallet_payout_lock_missing'
+      ? 'Выплата не подтверждена: нет блокировки ставки. Не сбрасывать кошелёк; нужна проверка escrow и операций матча.'
+      : lastError?.status === 429 ? 'Ограничение запросов: проверьте cooldown и очередь; не нажимайте готовность многократно.'
+      : lastError?.code === 'ranked_escrow_not_funded' ? 'Не подтверждены обе ставки. RPS не должен отправляться до funded.'
+      : lastError?.code === 'ranked_rps_choice_unavailable' ? 'Сервер уже принял выбор RPS, но на странице нет его секрета. Новый commit не отправляется; отмените подготовку.'
+      : 'Сопоставьте HTTP-код, безопасный код причины, этап матча и состояние DataChannel. Пустой код не означает отсутствие ошибки.';
     const activity = window.AppActivity?.getState?.() || {};
     const from = new Date(snapshot.observedFromAt).toLocaleString('ru-RU');
     const until = new Date(snapshot.observedUntilAt).toLocaleString('ru-RU');
@@ -14490,7 +14527,11 @@ export const bindConsoleSettingsSection = root => {
       <div class="cloud-console-note cloud-console-note--warn">JSON-экспорт содержит безопасную хронологию, action patterns, initiator-файлы, quiet/hidden context, очереди и server metadata. Перед отправкой можно открыть файл обычным текстовым редактором.</div>
       <details class="cloud-console-unknown"><summary>Диагностика игрового моста: ${game.events.length} событий · ошибок ${game.errors} · вытеснено/ограничено ${game.dropped}</summary>
         <p>Отдельно от HTTP-ошибок. Текущая страница, максимум 300 событий. Не полный журнал приложения. Входит в «Скачать JSON».</p>
-        <ul>${game.events.slice(-12).map(item => `<li>${esc(new Date(item.at).toLocaleTimeString('ru-RU'))} · ${esc(item.stage)} · ${esc(item.action || item.label)} · ${esc(item.outcome)} ${esc(item.code)} · ${esc(item.peerState)} / ${esc(item.channelState)}</li>`).join('') || '<li>Событий пока нет. Откройте игру и повторите подключение после обновления всех компонентов.</li>'}</ul>
+        <p><b>Последний блокер:</b> ${esc(lastError?.action || 'не зафиксирован')} · HTTP ${esc(lastError?.status || '—')} · ${esc(lastError?.code || '—')}</p>
+        <p>${esc(advice)}</p>
+        <p>Матч: ${esc(lifecycle?.matchStatus || 'не наблюдался')} · ставка: ${esc(lifecycle?.economyStatus || 'не наблюдалась')} · на последнем ответе оставалось ${Math.ceil((lifecycle?.remainingMs || 0) / 1000)} с подготовки.</p>
+        <p>Signaling: ${policy?.online ? 'polling остановлен, P2P открыт' : 'подключение/восстановление либо ещё нет событий'}. Ревизия: ${esc(game.events.slice(-1)[0]?.revision || 'нет')}.</p>
+        <ul>${game.events.slice(-20).map(item => `<li>${esc(new Date(item.at).toLocaleTimeString('ru-RU'))} · ${esc(item.stage)} · ${esc(item.action || item.label)} · ${esc(item.outcome)} HTTP ${esc(item.status)} ${esc(item.code)} · очередь ${esc(item.queueDepth)} · cooldown ${Math.ceil((item.retryInMs || 0) / 1000)} с · ${esc(item.peerState)} / ${esc(item.channelState)}</li>`).join('') || '<li>Событий пока нет. Откройте игру и повторите подключение после обновления всех компонентов.</li>'}</ul>
       </details>
       <div class="om-actions">
         <button type="button" class="om-btn om-btn--primary" data-cloud-console-export>Скачать JSON</button>
@@ -19359,22 +19400,28 @@ if(D.readyState==='loading')D.addEventListener('DOMContentLoaded',init);else ini
 
 //=================================================
 // FILE: /scripts/core/cloud-usage-meter.js
+const gameSafeCodes = new Set(["ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
 // Local bounded game diagnostics. Never stores RPC bodies, SDP, candidates or identifiers.
 const gameEvents = [];
 let gameDropped = 0;
 let gameRateAt = 0;
 let gameRateCount = 0;
-const gameStages = new Set(['rpc_result', 'rpc_send', 'network_status', 'host_rpc', 'host_ready', 'host_save']);
+const gameStages = new Set(['rpc_result', 'rpc_send', 'network_status', 'host_rpc', 'host_ready', 'host_save', 'lifecycle', 'signal_policy', 'recovery']);
 export const recordGameDiagnostic = input => {
   if (!input || !gameStages.has(input.stage)) return;
   const at = Date.now();
   if (at - gameRateAt >= 1000) { gameRateAt = at; gameRateCount = 0; }
   if (++gameRateCount > 30) { gameDropped++; return; }
-  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10'].includes(input.revision) ? input.revision : 'unknown',
+  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10', '20261210-room-lifecycle-12'].includes(input.revision) ? input.revision : 'unknown',
     stage: input.stage,
+    matchStatus: ['pending','forfeit_pending','settling','settled','forfeited','aborted','disputed','refunded'].includes(input.matchStatus) ? input.matchStatus : '',
+    economyStatus: ['locking','funded','paying','paid','refunding','refunded','not_required'].includes(input.economyStatus) ? input.economyStatus : '',
+    remainingMs: Math.min(86400000, Math.max(0, Number(input.remainingMs) || 0)),
+    queueDepth: Math.min(1000, Math.max(0, Number(input.queueDepth) || 0)),
+    retryInMs: Math.min(3600000, Math.max(0, Number(input.retryInMs) || 0)),
     action: /^[a-z_]{1,64}$/.test(input.action || '') ? input.action : '',
     outcome: ['ok','error','timeout','start'].includes(input.outcome) ? input.outcome : '',
-    code: ['data_clone_error','post_message_failed','rpc_rejected','rpc_timeout','bridge_missing'].includes(input.code) ? input.code : '',
+    code: gameSafeCodes.has(input.code) ? input.code : ['data_clone_error','post_message_failed','rpc_rejected','rpc_timeout','bridge_missing'].includes(input.code) ? input.code : '',
     label: ["waiting", "connecting", "transport connected", "online", "closed", "reconnecting", "ice failed", "send offer", "offer sent", "offer received", "send answer", "answer sent", "answer received", "send ice", "ice sent", "ice received", "ice retry", "signal retry", "signal wait", "signaling degraded", "presence degraded", "lan waiting", "lan connecting", "ice gathering slow"].includes(input.label) ? input.label : 'other',
     role: ['host','guest'].includes(input.role) ? input.role : '',
     peerState: ['new','connecting','connected','disconnected','failed','closed'].includes(input.peerState) ? input.peerState : '',
@@ -19392,6 +19439,20 @@ export const getGameDiagnostics = () => ({
   retention: 'current_page_memory_only', capacity: 300, dropped: gameDropped,
   errors: gameEvents.filter(row => ['error','timeout'].includes(row.outcome)).length,
   events: gameEvents.map(row => ({ ...row }))
+});
+
+// Read-only, local console view; causes no requests.
+window.vi3GameDebug = Object.freeze({
+  snapshot: () => getGameDiagnostics(),
+  table: () => { const report = getGameDiagnostics(); console.table(report.events); return report; },
+  summary: () => {
+    const report = getGameDiagnostics();
+    return { revision: '20261210-room-lifecycle-12', errors: report.errors, dropped: report.dropped,
+      blockers: [...new Set(report.events.filter(e => e.outcome === 'error').map(e => e.code || `http_${e.status}`))],
+      lastError: report.events.filter(e => ['error','timeout'].includes(e.outcome)).slice(-1)[0] || null,
+      transport: report.events.filter(e => e.stage === 'network_status').slice(-1)[0] || null,
+      signaling: report.events.filter(e => e.stage === 'signal_policy').slice(-1)[0] || null };
+  }
 });
 
 // Privacy-safe измеритель наблюдаемых Yandex Cloud операций.
