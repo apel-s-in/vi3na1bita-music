@@ -1769,6 +1769,7 @@ async function kvGet(pk) {
   const row = rowsOf(res)[0] || null;
   if (!row) return null;
   if (num(row.expires_at) > 0 && num(row.expires_at) < now()) return null;
+  if (row.type === 'room' && roomLifecycle.idleExpired(payload(row), now())) return null;
   return row;
 }
 async function kvPut({ pk, type = '', owner = '', expiresAt = 0, data = {} }) {
@@ -3115,6 +3116,10 @@ async function actionHeartbeat(event, body) {
   const deviceId = sanitizeId(body.deviceId || 'web', 80) || 'web';
   const currentGameId = sanitizeId(body.gameId || body.currentGameId || '', 80);
   const currentRoomId = sanitizeId(body.roomId || body.currentRoomId || '', 96);
+  if (currentRoomId && body.roomSecret) {
+    const row = await kvGet(`room:${currentRoomId}`);
+    if (row && payload(row).roomSecretHash === hash(safe(body.roomSecret))) await touchRoomLease(currentRoomId, row, playerId);
+  }
   const until = now() + CFG.presenceTtlMs;
   await kvPut({ pk: `presence:${playerId}:${deviceId}`, type: 'presence', owner: playerId, expiresAt: until, data: { playerId, deviceId, currentGameId, currentRoomId, onlineUntil: until, publicIpHash: publicIpHash(event), updatedAt: now() } });
   return { ok: true, onlineUntil: until };
@@ -3197,10 +3202,9 @@ async function actionRoomCreate(event, body) {
   const roomSecret = crypto.randomBytes(16).toString('hex');
   const hostPeerId = sanitizeId(body.peerId || `${playerId}:host:${rid('p')}`, 120);
   const guestPeerId = `${roomId}:guest`;
-  const expiresAt = now() + CFG.roomTtlMs;
+  const expiresAt = now() + roomLifecycle.PREPARATION_MS;
   const ranked = gameId === 'war_hearts';
-  const room = { roomId, gameId, status: 'waiting', hostPlayerId: playerId, guestPlayerId: '', hostPeerId, guestPeerId, roomSecretHash: hash(roomSecret), ranked, matchMode: ranked ? 'ranked' : 'casual', localOnly: false, preparationDeadlineAt: ranked ? now() + roomLifecycle.PREPARATION_MS : 0, createdAt: now(), updatedAt: now(), reconnectUntil: expiresAt };
-  if (ranked) await kvPut({ pk: rankedPreparationKey(room), type: 'rankedPreparation', owner: roomId, expiresAt: Math.max(expiresAt, now() + 7 * 86400000), data: { roomId, deadlineAt: room.preparationDeadlineAt } });
+  const room = { roomId, gameId, status: 'waiting', hostPlayerId: playerId, guestPlayerId: '', hostPeerId, guestPeerId, roomSecretHash: hash(roomSecret), ranked, matchMode: ranked ? 'ranked' : 'casual', localOnly: false, idleDeadlineAt: expiresAt, lastRoomActivityAt: now(), preparationDeadlineAt: ranked ? expiresAt : 0, createdAt: now(), updatedAt: now(), reconnectUntil: expiresAt };
   await kvPut({ pk: `room:${roomId}`, type: 'room', owner: playerId, expiresAt, data: room });
   return { ok: true, roomId, roomSecret, hostPeerId, guestPeerId, room };
 }
@@ -3264,6 +3268,10 @@ async function actionRoomJoin(event, body) {
   if (room.guestPlayerId === playerId && room.guestPeerId && requestedPeerId && room.guestPeerId !== requestedPeerId) {
     return { ok: false, reason: 'room_busy' };
   }
+  room.idleDeadlineAt = now() + roomLifecycle.PREPARATION_MS;
+  room.lastRoomActivityAt = now();
+  room.preparationDeadlineAt = room.idleDeadlineAt;
+  room.reconnectUntil = room.idleDeadlineAt;
   room.guestPlayerId = playerId;
   room.guestPeerId = requestedPeerId || sanitizeId(room.guestPeerId || `${roomId}:guest`, 120) || `${roomId}:guest`;
   room.status = room.status === 'waiting' ? 'accepted' : room.status;
@@ -3290,6 +3298,8 @@ async function actionRoomJoinTokenRedeem(event, body) {
   if (num(data.redeemedAt) > 0 || data.redeemedByPlayerId) {
     return { ok: false, reason: 'room_join_token_used' };
   }
+  const roomRow = await kvGet(`room:${sanitizeId(data.roomId)}`);
+  if (!roomRow || payload(roomRow).status === 'closed') return { ok: false, reason: 'room_closed' };
   const updated = { ...data, redeemedAt: now(), redeemedByPlayerId: playerId };
   const changed = await kvCompareAndPut({ row, type: 'roomJoinToken', owner: data.createdByPlayerId || '', expiresAt: num(data.expiresAt), data: updated });
   if (!changed) {
@@ -3328,7 +3338,7 @@ async function actionRoomClose(event, body) {
   room.closedAt = now();
   room.closedByPlayerId = playerId;
   room.updatedAt = now();
-  await kvPut({ pk: `room:${roomId}`, type: 'room', owner: room.hostPlayerId || '', expiresAt: now() + 600000, data: room });
+  if (!await kvCompareAndPut({ row, type: 'room', owner: room.hostPlayerId || '', expiresAt: now() + 600000, data: room })) throw rankedRpsError('room_close_conflict');
   return { ok: true, closed: true };
 }
 async function actionRoomSetMode(event, body) {
@@ -3632,17 +3642,23 @@ async function actionPushSend(event, body) {
   const joinToken = safe(body.joinToken || '').slice(0, 180);
   const text = safe(body.text || '').slice(0, 300);
   let gameRoomId = '';
+  let gameInviteExpiresAt = 0;
   if (kind === 'GAME_INVITE') {
     const join = await getRoomJoinToken(joinToken);
     const tokenGameId = sanitizeId(join.data.gameId || '');
     if (!join.row || join.data.createdByPlayerId !== playerId || num(join.data.redeemedAt) > 0 || join.data.redeemedByPlayerId || !tokenGameId || (gameId && gameId !== tokenGameId) || (join.data.invitedPlayerId && join.data.invitedPlayerId !== toFriendId)) {
       throw new Error('game_join_token_invalid');
     }
+    if (!join.data.invitedPlayerId) {
+      const changed = await kvCompareAndPut({ row: join.row, type: 'roomJoinToken', owner: playerId, expiresAt: num(join.row.expires_at), data: { ...join.data, invitedPlayerId: toFriendId } });
+      if (!changed) throw rankedRpsError('game_join_token_conflict');
+    }
     gameId = tokenGameId;
+    gameInviteExpiresAt = num(join.data.expiresAt);
     gameRoomId = sanitizeId(join.data.roomId);
   }
   const createdAt = now();
-  const expiresAt = kind === 'GAME_INVITE' ? createdAt + Math.max(30000, Math.min(CFG.gameInviteTtlMs || 30000, 120000)) : createdAt + 7 * 24 * 60 * 60 * 1000;
+  const expiresAt = kind === 'GAME_INVITE' ? Math.min(gameInviteExpiresAt || createdAt + 300000, createdAt + 300000) : createdAt + 7 * 24 * 60 * 60 * 1000;
   await kvPut({ pk: `push:${toFriendId}:${createdAt.toString().padStart(13, '0')}_${pushId}`, type: 'push', owner: toFriendId, expiresAt, data: { pushId, fromFriendId: playerId, kind, gameId, joinToken, text, createdAt, expiresAt } });
   const profile = payload(await kvGet(`profile:${playerId}`));
   const fromName = safe(profile.displayName || body.displayName || 'Друг').slice(0, 80);
@@ -3650,8 +3666,8 @@ async function actionPushSend(event, body) {
   const webPush = await sendSystemWebPush({
     toPlayerId: toFriendId,
     title: `${isGameInvite ? '🎮' : '🔔'} ${fromName}`,
-    body: isGameInvite ? 'Приглашение: Война Сердец' : 'Ждёт вас в приложении',
-    url: './?openFriends=1',
+    body: isGameInvite ? 'Приглашает в «Войну Сердец». Нажмите, чтобы принять приглашение.' : 'Ждёт вас в приложении',
+    url: isGameInvite ? `./?openFriends=1&gameInvite=${encodeURIComponent(pushId)}` : './?openFriends=1',
     tag: isGameInvite ? `game-${gameRoomId || pushId}` : `push-${pushId}`,
     requireInteraction: true,
     kind,
@@ -3666,21 +3682,23 @@ async function actionPushPoll(event, body) {
   if (!deviceId) {
     throw new Error('push_device_required');
   }
+  const requestedPushId = sanitizeId(body.pushId, 120);
   const rows = await kvPrefix(`push:${playerId}:`, 100);
   const t = now();
   const items = [];
   for (const row of rows) {
     const item = payload(row);
+    if (requestedPushId && item.pushId !== requestedPushId) continue;
     const exp = num(item.expiresAt);
     const age = t - num(item.createdAt);
-    const stale = (exp && exp < t) || (item.kind === 'GAME_INVITE' && age > 120000) || (item.kind === 'VOICE_CALL' && age > 120000);
+    const stale = (exp && exp < t) || (item.kind === 'GAME_INVITE' && age > 300000) || (item.kind === 'VOICE_CALL' && age > 120000);
     if (stale) {
       await kvDelete(row.pk).catch(() => null);
       continue;
     }
     const pushId = sanitizeId(item.pushId, 120);
     if (!pushId) continue;
-    const ack = await kvGet(`pushAck:${playerId}:${deviceId}:${pushId}`);
+    const ack = requestedPushId ? null : await kvGet(`pushAck:${playerId}:${deviceId}:${pushId}`);
     if (ack) continue;
     items.push(item);
   }
@@ -6975,7 +6993,28 @@ async function reconcileAchievementRewards(playerId, progressRaw, { metrics = nu
 async function actionWalletGet(event, body) {
   const { playerId } = await requirePlayer(event, body);
   const grant = await ensureRegistrationShardGrant(playerId);
-  return { ok: true, registrationGrant: { amount: grant.amount, duplicate: grant.duplicate, operationId: grant.operationId }, wallet: publicShardWallet(grant.wallet, { details: true }) };
+  let wallet = grant.wallet;
+  const recovery = { checked: 0, refunded: 0, pending: 0 };
+  // Bounded by THIS wallet's locks, never a full-room scan. No runner required.
+  for (const matchId of Object.keys(wallet.locks || {}).slice(0, 4)) {
+    const row = await kvGet(rankedMatchKey(matchId));
+    const match = payload(row);
+    recovery.checked++;
+    if (!row || !match.participants?.includes(playerId)) { recovery.pending++; continue; }
+    try {
+      if (['aborted', 'disputed', 'refunded'].includes(match.status)) {
+        await reconcileRankedEconomy(match); recovery.refunded++;
+      } else if (['pending', 'forfeit_pending'].includes(match.status) && !roomLifecycle.started(match) && roomLifecycle.preparationExpired(match, now())) {
+        const current = await expireRankedPreparation(matchId);
+        if (current.economy?.status === 'refunded') recovery.refunded++; else recovery.pending++;
+      } else recovery.pending++;
+    } catch (error) {
+      recovery.pending++;
+      console.error(JSON.stringify({ service: 'vi3-signaling', action: 'wallet_idle_recovery', error: safe(error?.message) }));
+    }
+  }
+  if (recovery.refunded) wallet = (await getOrCreateShardWallet(playerId)).wallet;
+  return { ok: true, recovery, registrationGrant: { amount: grant.amount, duplicate: grant.duplicate, operationId: grant.operationId }, wallet: publicShardWallet(wallet, { details: true }) };
 }
 async function actionWalletRegistrationBackfill(event, body) {
   const admin = headerValue(event, 'x-vi3-admin') || safe(body.adminSecret);
@@ -7394,8 +7433,8 @@ async function requireRankedMatchPlayer(event, body) {
     throw new Error('ranked_match_forbidden');
   }
   if (roomLifecycle.preparationExpired(match, now()) && !isRankedTerminal(match.status)) {
-    await expireRankedPreparation(matchId);
-    throw rankedRpsError('ranked_preparation_expired', 410);
+    const checked = await expireRankedPreparation(matchId);
+    if (isRankedTerminal(checked.status)) throw rankedRpsError('ranked_preparation_expired', 410);
   }
   return { playerId, matchId, row, match };
 }
@@ -7410,7 +7449,7 @@ async function actionRankedRpsCommit(event, body) {
     const row = attempt === 0 ? auth.row : await kvGet(rankedMatchKey(auth.matchId));
     if (!row) throw new Error('ranked_match_not_found');
     const match = payload(row);
-    if (roomLifecycle.preparationExpired(match, now()) && !isRankedTerminal(match.status)) { await expireRankedPreparation(auth.matchId); throw rankedRpsError('ranked_preparation_expired', 410); }
+    if (roomLifecycle.preparationExpired(match, now()) && !isRankedTerminal(match.status)) { const checked = await expireRankedPreparation(auth.matchId); if (isRankedTerminal(checked.status)) throw rankedRpsError('ranked_preparation_expired', 410); }
     if (!match.participants?.includes(auth.playerId)) {
       throw new Error('ranked_match_forbidden');
     }
@@ -7462,7 +7501,7 @@ async function actionRankedRpsReveal(event, body) {
     const row = attempt === 0 ? auth.row : await kvGet(rankedMatchKey(auth.matchId));
     if (!row) throw new Error('ranked_match_not_found');
     const match = payload(row);
-    if (roomLifecycle.preparationExpired(match, now()) && !isRankedTerminal(match.status)) { await expireRankedPreparation(auth.matchId); throw rankedRpsError('ranked_preparation_expired', 410); }
+    if (roomLifecycle.preparationExpired(match, now()) && !isRankedTerminal(match.status)) { const checked = await expireRankedPreparation(auth.matchId); if (isRankedTerminal(checked.status)) throw rankedRpsError('ranked_preparation_expired', 410); }
     if (!match.participants?.includes(auth.playerId)) {
       throw new Error('ranked_match_forbidden');
     }
@@ -7994,6 +8033,17 @@ async function settleRankedMatch(matchId) {
   }
   throw new Error('ranked_settlement_conflict');
 }
+async function touchRoomLease(roomId, row, playerId) {
+  const room = payload(row);
+  if (!row || room.status === 'closed' || roomLifecycle.idleExpired(room, now())) return false;
+  if (!isRoomParticipant(room, playerId)) return false;
+  if (now() - num(room.lastRoomActivityAt) < 60000) return true;
+  const at = now();
+  const next = { ...room, lastRoomActivityAt: at, idleDeadlineAt: at + roomLifecycle.PREPARATION_MS,
+    preparationDeadlineAt: at + roomLifecycle.PREPARATION_MS, reconnectUntil: at + roomLifecycle.PREPARATION_MS, updatedAt: at };
+  // A lost CAS is NOT retried using a stale room snapshot.
+  return kvCompareAndPut({ row, type: 'room', owner: room.hostPlayerId, expiresAt: next.idleDeadlineAt, data: next });
+}
 function rankedPreparationKey(value) {
   return `rankedPrep:${String(roomLifecycle.deadline(value)).padStart(16, '0')}:${sanitizeId(value.roomId)}`;
 }
@@ -8005,7 +8055,12 @@ async function expireRankedPreparation(matchId, { cancel = false, actorId = '' }
     // A completed RPS is the server-confirmed first-turn boundary.
     // Never replace an existing payout plan, including legacy broken settlements.
     if (!['pending', 'forfeit_pending'].includes(match.status) || roomLifecycle.started(match)) return match;
-    if (!cancel && !roomLifecycle.preparationExpired(match, now())) return match;
+    if (!cancel) {
+      const roomRow = match.roomId ? await kvGet(`room:${match.roomId}`) : null;
+      const room = payload(roomRow);
+      if (roomRow && room.status !== 'closed' && !roomLifecycle.idleExpired(room, now())) return match;
+      if (!roomRow && !roomLifecycle.preparationExpired(match, now())) return match;
+    }
     const next = transitionRankedMatch(match, 'aborted', {
       reason: cancel ? 'preparation_cancelled' : 'preparation_timeout', actorId,
       extra: { preparationDeadlineAt: roomLifecycle.deadline(match) }
@@ -8020,16 +8075,17 @@ async function checkRoomPreparation(roomId, initialRow = null) {
     const row = attempt === 0 && initialRow ? initialRow : await kvGet(`room:${roomId}`);
     if (!row) return null;
     const room = payload(row);
-    if (room.gameId !== RANKED_GAME_ID || room.status === 'closed') return room;
+    if (room.gameId !== RANKED_GAME_ID || room.status === 'closed' || !roomLifecycle.idleExpired(room, now())) return room;
     if (room.rankedMatchId) {
       let match = payload(await kvGet(rankedMatchKey(room.rankedMatchId)));
       if (!match.matchId) {
         // Do not close a room while prepare is publishing its reservation.
         if (!roomLifecycle.preparationExpired(room, now())) return room;
       } else {
-        if (roomLifecycle.started(match)) return room;
-        match = await expireRankedPreparation(match.matchId);
-        if (!isRankedTerminal(match.status)) return room;
+        if (!roomLifecycle.started(match)) {
+          match = await expireRankedPreparation(match.matchId);
+          if (!isRankedTerminal(match.status)) return room;
+        }
       }
     } else if (!roomLifecycle.preparationExpired(room, now())) return room;
     const closed = { ...room, status: 'closed', closedAt: now(), updatedAt: now(), closeReason: 'preparation_timeout' };
@@ -8196,7 +8252,6 @@ async function actionRankedMatchPrepare(event, body) {
     throw new Error('ranked_match_not_ready');
   }
   await getOrCreateRankedEscrow(match);
-  await kvPut({ pk: rankedPreparationKey({ ...match, roomId }), type: 'rankedPreparation', owner: roomId, expiresAt: Math.max(num(matchRow.expires_at), now() + 7 * 86400000), data: { roomId, deadlineAt: roomLifecycle.deadline(match) } });
   return { ok: true, playerId, peerPlayerId: otherRankedPlayer(participants, playerId), match: publicRankedMatch(match, playerId) };
 }
 async function actionRankedMatchSubmit(event, body) {
@@ -8354,7 +8409,7 @@ async function actionRankedMatchCleanup(event, body) {
     cursors[kind] = rows.length === scanLimit ? safe(rows[rows.length - 1]?.pk) : '';
   }
   await kvPut({ pk: 'maintenance:ranked_cleanup_v12', type: 'maintenance', owner: '', data: { ...cursors, updatedAt: now() } });
-  return { ok: true, revision: '20261210-room-lifecycle-12', scanned, changed: results.filter(r => r.to !== 'error').length, errors: results.filter(r => r.to === 'error').length, more: due.length === limit || !!(cursors.matches || cursors.rooms), results };
+  return { ok: true, revision: '20261210-invite-idle-13', scanned, changed: results.filter(r => r.to !== 'error').length, errors: results.filter(r => r.to === 'error').length, more: due.length === limit || !!(cursors.matches || cursors.rooms), results };
 }
 
 async function actionRankedMatchStatus(event, body) {
@@ -8365,6 +8420,9 @@ async function actionRankedMatchStatus(event, body) {
   if (!row) throw new Error('ranked_match_not_found');
   if (!match.participants?.includes(playerId)) {
     throw new Error('ranked_match_forbidden');
+  }
+  if (isRankedTerminal(match.status) || match.status === 'settling') {
+    return { ok: true, match: publicRankedMatch(match, playerId), settlementPending: !['paid','refunded','not_required'].includes(match.economy?.status) };
   }
   const current = await reconcileRankedMatch(matchId);
   return { ok: true, match: publicRankedMatch(current, playerId) };
@@ -8838,7 +8896,7 @@ const handleRequest = async event => {
       return reply(event, 200, {
         ok: true,
         service: 'vi3-signaling',
-        gameLifecycle: { revision: '20261210-room-lifecycle-12', preparationTtlMs: roomLifecycle.PREPARATION_MS, battleBoundary: 'server_rps_resolved', cleanupAction: 'ranked_match_cleanup' },
+        gameLifecycle: { revision: '20261210-invite-idle-13', preparationTtlMs: roomLifecycle.PREPARATION_MS, battleBoundary: 'server_rps_resolved', expiryPolicy: 'idle_lease_no_runner', cleanupAction: 'ranked_match_cleanup' },
         ydbConfigured: !!(CFG.endpoint && CFG.database),
         ydbMetadataAuthAvailable,
         table: TABLE,
@@ -8937,7 +8995,7 @@ const handleRequest = async event => {
         status = 500;
       }
     }
-    console.error(JSON.stringify({ service: 'vi3-signaling', revision: '20261210-room-lifecycle-12', action, status, error: msg }));
+    console.error(JSON.stringify({ service: 'vi3-signaling', revision: '20261210-invite-idle-13', action, status, error: msg }));
     return reply(event, status, { ok: false, error: msg });
   }
 };
@@ -8966,12 +9024,12 @@ exports.handler = event => usageStorage.run({
 //=================================================
 // FILE: /cloud-functions/vi3-signaling/room-lifecycle.js
 'use strict';
-// Logical preparation deadline. Never physically delete wallet/escrow evidence.
 const PREPARATION_MS = 5 * 60 * 1000;
-const deadline = value => Number(value?.preparationDeadlineAt) || (Number(value?.createdAt) > 0 ? Number(value.createdAt) + PREPARATION_MS : 0);
+const deadline = value => Number(value?.idleDeadlineAt) || Number(value?.preparationDeadlineAt) || (Number(value?.createdAt) > 0 ? Number(value.createdAt) + PREPARATION_MS : 0);
 const started = match => !!(match?.rps?.firstPlayerId || Number(match?.battleStartedAt) > 0 || Object.keys(match?.submissions || {}).length);
-const preparationExpired = (match, at) => !started(match) && deadline(match) > 0 && at >= deadline(match);
-module.exports = { PREPARATION_MS, deadline, started, preparationExpired };
+const idleExpired = (value, at) => deadline(value) > 0 && at >= deadline(value);
+const preparationExpired = (match, at) => !started(match) && idleExpired(match, at);
+module.exports = { PREPARATION_MS, deadline, started, idleExpired, preparationExpired };
 
 //=================================================
 // FILE: /cloud-functions/vi3-webpush/index.js
