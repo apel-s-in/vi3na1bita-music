@@ -133,7 +133,7 @@ F всегда относится к playing-context, а не к просто о
 [/scripts/analytics/] account-data-boundary.js, achievement-engine.js, achievement-state.js, achievements-dict.js, backup-coordinator-client.js, backup-domain-state.js, backup-event-cleanup.js, backup-scheduler-policy.js, backup-sync-engine.js, backup-v7-range.js, backup-v7-recovery.js, backup-v7-sync.js, confirmed-listening-stats.js, device-registry.js, device-settings-contract.js, event-contract.js, event-integrity.js, event-logger.js, favorite-mirror.js, favorite-state-contract.js, listening-receipts.js, live-stats.js, loyalty-state.js, meta-db.js, playback-fence.js, playback-ownership.js, playback-runtime.js, playback-validity.js, session-tracker.js, share-generator.js, snapshot-contract.js, stats-aggregator.js, stats-shard-contract.js, stats-state.js, stats-v4-projection.js, sync-dirty-events.js, sync-revisions.js, temporal-buckets.js
 [/scripts/app/] albums.js, gallery-recommendation-cards.js, gallery.js, offline-ui-bootstrap.js, playback-cache-bootstrap.js, playback-return-ui.js, player-ui.js, promocode.js, pwa-install.js, recommendation-playback.js, track-registry.js
 [/scripts/app/albums/] album-carousel.js, album-icons-renderer.js, album-playback-builder.js, album-track-actions.js, album-track-renderer.js, specials.js
-[/scripts/app/friends/] friends-block.js
+[/scripts/app/friends/] friends-block.js, invite-entry.js
 [/scripts/app/games/] bridge-host.js, config.js, host.js
 [/scripts/app/player/] favorites-only-actions.js, favorites-only-resolver.js, playback-clock.js, playback-context-source.js
 [/scripts/app/player-ui/] lyrics.js
@@ -143,7 +143,7 @@ F всегда относится к playing-context, а не к просто о
 [/scripts/app/showcase/] actions.js, edit.js, index.js, lyrics-search.js, modals.js, playlists.js, render.js, search.js, store.js
 [/scripts/ci/] generate-listen-catalog.mjs, generate-lyrics-index.mjs, generate-p2p-catalog.mjs, generate-track-profiles-index.mjs, lint-sw.mjs, normalize-track-profile.mjs, sync-version.mjs, test-audio-sources.mjs, test-backup-coordinator.mjs, test-backup-scheduler.mjs, test-cloudru-worker.mjs, test-data-sources-browser.py, test-data-sources-real-worker.py, test-p2p.mjs, test-recommendation-score.mjs, test-stats-v5.mjs, test-track-similarity.mjs, validate-content.mjs, validate-contracts.mjs, validate-intel-profiles.mjs, validate-jsdelivr.mjs, validate-manifest.mjs
 [/scripts/ci/contracts/] backup-analytics.mjs
-[/scripts/core/] app-activity.js, audio-source-policy.js, bootstrap.js, cloud-usage-meter.js, config.js, device-context.js, device-identity.js, device-linking.js, device-profile.js, favorites-manager.js, social-session.js, static-media-catalog.js, static-media.js, timezone-policy.js, utils.js, yandex-auth.js, yandex-backup-v7.js
+[/scripts/core/] app-activity.js, audio-source-policy.js, bootstrap.js, cloud-usage-meter.js, config.js, device-context.js, device-identity.js, device-linking.js, device-profile.js, favorites-manager.js, friends-diagnostics.js, social-session.js, static-media-catalog.js, static-media.js, timezone-policy.js, utils.js, yandex-auth.js, yandex-backup-v7.js
 [/scripts/e2e/] favorites.spec.js, player.spec.js, playwright.config.js, utils.js
 [/scripts/intel/] bootstrap.js, flags.js, roadmap.js
 [/scripts/intel/listener/] listener-profile.js
@@ -164,6 +164,8 @@ F всегда относится к playing-context, а не к просто о
 - /.github/workflows/generate-track-profiles-index.yml
 - /.github/workflows/validate.yml
 - /albums.json
+- /cloud-functions/game-invite-maintenance/index.js
+- /cloud-functions/game-invite-maintenance/package.json
 - /cloud-functions/vi3-loyalty-reminder/index.js
 - /cloud-functions/vi3-loyalty-reminder/package.json
 - /cloud-functions/vi3-signaling/backup-coordinator.js
@@ -754,6 +756,37 @@ jobs:
     }
   ]
 }
+
+//=================================================
+// FILE: /cloud-functions/game-invite-maintenance/index.js
+'use strict';
+// Private Cloud Function. Timer -> this function -> vi3-signaling game_invite_sweep.
+exports.handler = async () => {
+  const url = String(process.env.SIGNALING_URL || '').trim();
+  const secret = String(process.env.GAME_MAINTENANCE_SECRET || '').trim();
+  if (!url || !secret) throw new Error('game_maintenance_config_required');
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'https:') throw new Error('game_maintenance_https_required');
+  const startedAt = Date.now();
+  const response = await fetch(parsed.href, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000),
+    headers: {'Content-Type': 'application/json', 'x-game-maintenance-secret': secret},
+    body: JSON.stringify({action: 'game_invite_sweep'})
+  });
+  if (!response.ok) {
+    console.error(JSON.stringify({event:'game_invite_sweep_failed',status:response.status,durationMs:Date.now()-startedAt}));
+    throw new Error('game_maintenance_http_' + response.status);
+  }
+  const result = await response.json();
+  if (result.ok !== true) throw new Error('game_maintenance_rejected');
+  const summary = {ok:true,closed:Math.max(0,Number(result.closed)||0),durationMs:Date.now()-startedAt};
+  console.info(JSON.stringify({event:'game_invite_sweep',...summary}));
+  return {statusCode:200,body:JSON.stringify(summary)};
+};
+
+//=================================================
+// FILE: /cloud-functions/game-invite-maintenance/package.json
+{"name":"game-invite-maintenance","version":"1.0.0","private":true,"main":"index.js","type":"commonjs","engines":{"node":">=22"}}
 
 //=================================================
 // FILE: /cloud-functions/vi3-loyalty-reminder/index.js
@@ -3128,6 +3161,7 @@ async function actionHeartbeat(event, body) {
   const currentGameId = sanitizeId(body.gameId || body.currentGameId || '', 80);
   const currentRoomId = sanitizeId(body.roomId || body.currentRoomId || '', 96);
   if (currentRoomId && body.roomSecret) {
+    await assertAccountGame(playerId,currentRoomId,body.instanceId);
     const row = await kvGet(`room:${currentRoomId}`);
     if (row && payload(row).roomSecretHash === hash(safe(body.roomSecret))) await touchRoomLease(currentRoomId, row, playerId);
   }
@@ -3206,16 +3240,157 @@ async function getRoomJoinToken(token) {
   const row = await kvGet(pk);
   return { row, data: payload(row) };
 }
+// One account-wide game slot. No TTL on slot: only compare-and-swap may replace it.
+async function claimAccountGame(playerId, roomId, instanceId) {
+  if (!safe(instanceId)) throw rankedRpsError('game_instance_required');
+  const pk = `activeGame:${playerId}`;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const row = await kvGet(pk);
+    const old = payload(row);
+    if (old.roomId) {
+      const roomRow = await kvGet(`room:${old.roomId}`);
+      const room = payload(roomRow);
+      let live = roomRow && room.status !== 'closed';
+      if(!roomRow && old.draft?.ranked?.matchId) {
+        const match=payload(await kvGet(rankedMatchKey(old.draft.ranked.matchId)));
+        if(match.matchId && (!['settled','forfeited','disputed','aborted','refunded'].includes(match.status) || !['paid','refunded','not_required'].includes(match.economy?.status))) throw rankedRpsError('account_game_already_active');
+      }
+
+      if(live && !room.guestPlayerId && !room.rankedMatchId && room.inviteExpiresAt && now()>=num(room.inviteExpiresAt)) {
+        await endWaitingInvite(old.roomId,'expired'); live=false;
+      }
+
+      if (live && !room.rankedMatchId && !room.solo && !room.invitedPlayerId && roomLifecycle.preparationExpired(room,now())) {
+        const checked=await checkRoomPreparation(old.roomId,roomRow); live=checked?.status!=='closed';
+      }
+      if (live && room.rankedMatchId) {
+        const match = payload(await kvGet(rankedMatchKey(room.rankedMatchId)));
+        // A funded match must retain its slot until the server finalizes money.
+        live = !(['settled','forfeited','disputed','aborted','refunded'].includes(match.status) && ['paid','refunded','not_required'].includes(match.economy?.status));
+      }
+      if (live || (!roomRow && now() - num(old.claimedAt) < 30000)) {
+        if (old.roomId === roomId && old.instanceId === instanceId) return;
+        throw rankedRpsError('account_game_already_active');
+      }
+    }
+    const data = { roomId, instanceId, claimedAt: now() };
+    if (!row) {
+      try { await kvInsert({pk,type:'activeGame',owner:playerId,data}); return; }
+      catch (error) { if (attempt === 5) throw error; }
+    } else if (await kvCompareAndPut({row,type:'activeGame',owner:playerId,data})) return;
+  }
+  throw rankedRpsError('account_game_claim_conflict');
+}
+async function releaseAccountGame(playerId, roomId) {
+  if (!playerId) return;
+  const row = await kvGet(`activeGame:${playerId}`);
+  if (row && payload(row).roomId === roomId) await kvDeleteIfPayload(row.pk, row.payload_json);
+}
+async function assertAccountGame(playerId, roomId, instanceId) {
+  const row = await kvGet(`activeGame:${playerId}`);
+  if (!row) throw rankedRpsError('account_game_slot_required');
+  const active = payload(row);
+  if (active.roomId !== roomId || active.instanceId !== safe(instanceId)) throw rankedRpsError('account_game_owned_elsewhere');
+}
+async function notifyGameEnded(room, reason) {
+  const text = {declined:'Соперник отклонил приглашение',expired:'Время принятия приглашения (2 минуты) истекло',cancelled:'Отправитель отменил приглашение'}[reason] || 'Приглашение закрыто';
+  for (const toPlayerId of [...new Set([room.hostPlayerId, room.invitedPlayerId].filter(Boolean))]) {
+    const pushId = `gameend_${room.roomId}`;
+    const pk = `push:${toPlayerId}:${String(room.createdAt).padStart(13,'0')}_${pushId}`;
+    const data = {pushId,kind:'GAME_INVITE_ENDED',roomId:room.roomId,reason,text,createdAt:now(),expiresAt:now()+86400000};
+    await kvPut({pk,type:'push',owner:toPlayerId,expiresAt:data.expiresAt,data});
+    await sendSystemWebPush({toPlayerId,title:'Игра не состоится',body:text,url:'./?openFriends=1',tag:`game-${room.roomId}`,kind:data.kind});
+  }
+}
+async function endWaitingInvite(roomId, reason, actor = '') {
+  for (let attempt=0; attempt<4; attempt++) {
+    const row = await kvGet(`room:${roomId}`); const room = payload(row);
+    if (!row || room.status === 'closed') return {ok:true,closed:true};
+    if (room.guestPlayerId || room.rankedMatchId) return {ok:false,reason:'invitation_already_accepted'};
+    if (actor && ![room.hostPlayerId,room.invitedPlayerId].includes(actor)) throw new Error('room_forbidden');
+    const closed = {...room,status:'closed',closedAt:now(),closeReason:reason,updatedAt:now()};
+    if (!await kvCompareAndPut({row,type:'room',owner:room.hostPlayerId,expiresAt:now()+86400000,data:closed})) continue;
+    await releaseAccountGame(room.hostPlayerId,roomId);
+    if (room.invitedPlayerId) await notifyGameEnded(closed,reason);
+    await kvDelete(`gameInviteDue:${roomId}`);
+    return {ok:true,closed:true};
+  }
+  throw rankedRpsError('room_close_conflict');
+}
+async function actionGameInviteDecline(event, body) {
+  const {playerId} = await requirePlayer(event,body);
+  const {data} = await getRoomJoinToken(safe(body.joinToken));
+  if (!data.roomId || data.invitedPlayerId !== playerId) throw new Error('room_invite_forbidden');
+  return endWaitingInvite(data.roomId, now() >= num(data.expiresAt) ? 'expired' : 'declined', playerId);
+}
+async function actionGameLegacyPurge(event, body) {
+  const secret=safe(process.env.GAME_MAINTENANCE_SECRET);
+  if(!secret || hash(headerValue(event,'x-game-maintenance-secret'))!==hash(secret)) throw new Error('maintenance_forbidden');
+  // Explicit bounded cleanup. Never delete funded/settlement data.
+  let closed=0, protectedMatches=0, indexed=0;
+  const rows=await kvPrefix('room:',200);
+  for(const row of rows){
+    const room=payload(row);
+    if(!room.roomId || room.status==='closed')continue;
+    const slot=payload(await kvGet(`activeGame:${room.hostPlayerId}`));
+    if(slot.roomId===room.roomId){indexed++;continue;}
+    if(room.rankedMatchId){protectedMatches++;continue;}
+    if(body.confirm===true){
+      if(await kvCompareAndPut({row,type:'room',owner:room.hostPlayerId,expiresAt:now()+86400000,data:{...room,status:'closed',closedAt:now(),closeReason:'legacy_removed'}}))closed++;
+    } else closed++;
+  }
+  return {ok:true,dryRun:body.confirm!==true,eligibleOrClosed:closed,protectedMatches,indexed,scanned:rows.length,mayHaveMore:rows.length===200};
+}
+async function actionGameInviteSweep(event, body) {
+  const secret = safe(process.env.GAME_MAINTENANCE_SECRET);
+  if (!secret || hash(headerValue(event,'x-game-maintenance-secret')) !== hash(secret)) throw new Error('maintenance_forbidden');
+  let closed=0;
+  for (const row of await kvPrefix('gameInviteDue:',200)) {
+    const due=payload(row);
+    if (num(due.expiresAt)>now()) continue;
+    const result=await endWaitingInvite(due.roomId,'expired');
+    if(result.closed) { closed++; await kvDelete(row.pk); }
+    else if(result.reason==='invitation_already_accepted') await kvDelete(row.pk);
+  }
+  return {ok:true,closed};
+}
+async function actionGameDraft(event, body) {
+  const {playerId}=await requirePlayer(event,body);
+  const slot=await kvGet(`activeGame:${playerId}`); const active=payload(slot);
+  if (!slot) return {ok:true,draft:null};
+  if (body.write !== true) return {ok:true,draft:active.draft || null,roomId:active.roomId};
+  if(body.roomId !== active.roomId) throw new Error('game_draft_room_mismatch');
+  await assertAccountGame(playerId,active.roomId,body.instanceId);
+  const text=JSON.stringify(body.draft ?? null);
+  if(text.length>260000) throw new Error('game_draft_too_large');
+  const draft=JSON.parse(text);
+  if(draft && draft.gameId !== body.gameId) throw new Error('game_draft_game_mismatch');
+  if(!await kvCompareAndPut({row:slot,type:'activeGame',owner:playerId,data:{...active,draft}})) throw rankedRpsError('game_draft_conflict');
+  return {ok:true};
+}
+async function actionGameResume(event, body) {
+  const {playerId}=await requirePlayer(event,body);
+  const slot=await kvGet(`activeGame:${playerId}`); const active=payload(slot);
+  const row=active.roomId ? await kvGet(`room:${active.roomId}`):null; const room=payload(row);
+  if(!row || room.status==='closed') throw new Error('room_closed');
+  if (safe(body.roomId) !== active.roomId) throw new Error('game_resume_room_mismatch');
+  if (room.gameId!==body.gameId || !isRoomParticipant(room,playerId)) throw new Error('room_forbidden');
+  // Deliberate resume transfers ownership; all previous instances are fenced.
+  if(!safe(body.instanceId)) throw new Error('game_instance_required');
+  if(!await kvCompareAndPut({row:slot,type:'activeGame',owner:playerId,data:{...active,instanceId:safe(body.instanceId)}})) throw rankedRpsError('game_resume_conflict');
+  return {ok:true,draft:active.draft || null};
+}
 async function actionRoomCreate(event, body) {
   const { playerId } = await requirePlayer(event, body);
   const gameId = sanitizeId(body.gameId || 'game', 80);
   const roomId = rid('room');
+  await claimAccountGame(playerId, roomId, safe(body.instanceId));
   const roomSecret = crypto.randomBytes(16).toString('hex');
   const hostPeerId = sanitizeId(body.peerId || `${playerId}:host:${rid('p')}`, 120);
   const guestPeerId = `${roomId}:guest`;
   const expiresAt = now() + roomLifecycle.PREPARATION_MS;
   const ranked = gameId === 'war_hearts';
-  const room = { roomId, gameId, status: 'waiting', hostPlayerId: playerId, guestPlayerId: '', hostPeerId, guestPeerId, roomSecretHash: hash(roomSecret), ranked, matchMode: ranked ? 'ranked' : 'casual', localOnly: false, idleDeadlineAt: expiresAt, lastRoomActivityAt: now(), preparationDeadlineAt: ranked ? expiresAt : 0, createdAt: now(), updatedAt: now(), reconnectUntil: expiresAt };
+  const room = { roomId, gameId, status: body.solo === true ? 'solo' : 'waiting', solo: body.solo === true, hostPlayerId: playerId, guestPlayerId: '', hostPeerId, guestPeerId, roomSecretHash: hash(roomSecret), ranked, matchMode: ranked ? 'ranked' : 'casual', localOnly: false, idleDeadlineAt: expiresAt, lastRoomActivityAt: now(), preparationDeadlineAt: ranked ? expiresAt : 0, createdAt: now(), updatedAt: now(), reconnectUntil: expiresAt };
   await kvPut({ pk: `room:${roomId}`, type: 'room', owner: playerId, expiresAt, data: room });
   return { ok: true, roomId, roomSecret, hostPeerId, guestPeerId, room };
 }
@@ -3279,6 +3454,11 @@ async function actionRoomJoin(event, body) {
   if (room.guestPlayerId === playerId && room.guestPeerId && requestedPeerId && room.guestPeerId !== requestedPeerId) {
     return { ok: false, reason: 'room_busy' };
   }
+  if (room.inviteExpiresAt && now() >= num(room.inviteExpiresAt) && !room.guestPlayerId) {
+    await endWaitingInvite(roomId,'expired'); return {ok:false,reason:'room_invite_expired'};
+  }
+  if (room.solo) return {ok:false,reason:'room_solo'};
+  await claimAccountGame(playerId, roomId, safe(body.instanceId));
   room.idleDeadlineAt = now() + roomLifecycle.PREPARATION_MS;
   room.lastRoomActivityAt = now();
   room.preparationDeadlineAt = room.idleDeadlineAt;
@@ -3288,6 +3468,7 @@ async function actionRoomJoin(event, body) {
   room.status = room.status === 'waiting' ? 'accepted' : room.status;
   room.updatedAt = now();
   if (!await kvCompareAndPut({ row, type: 'room', owner: room.hostPlayerId, expiresAt: num(row.expires_at), data: room })) throw rankedRpsError('room_join_conflict');
+  await kvDelete(`gameInviteDue:${roomId}`);
   return { ok: true, roomId, roomSecret, hostPeerId: room.hostPeerId, guestPeerId: room.guestPeerId, ranked: !!room.ranked, localOnly: !!room.localOnly, matchMode: safe(room.matchMode || (room.ranked ? 'ranked' : 'casual')), room };
 }
 async function actionRoomJoinTokenRedeem(event, body) {
@@ -3345,11 +3526,20 @@ async function actionRoomClose(event, body) {
   if (!isRoomParticipant(room, playerId)) {
     return { ok: false, reason: 'room_forbidden' };
   }
+  await assertAccountGame(playerId,roomId,body.instanceId);
+  if (!room.guestPlayerId && !room.rankedMatchId && room.invitedPlayerId) {
+    return endWaitingInvite(roomId, now() >= num(room.inviteExpiresAt) ? 'expired' : 'cancelled', playerId);
+  }
+  if (room.rankedMatchId) {
+    const match = payload(await kvGet(rankedMatchKey(room.rankedMatchId)));
+    if (!['settled','forfeited','disputed','aborted','refunded'].includes(match.status) || !['paid','refunded','not_required'].includes(match.economy?.status)) return {ok:false,reason:'ranked_settlement_pending'};
+  }
   room.status = 'closed';
   room.closedAt = now();
   room.closedByPlayerId = playerId;
   room.updatedAt = now();
   if (!await kvCompareAndPut({ row, type: 'room', owner: room.hostPlayerId || '', expiresAt: now() + 600000, data: room })) throw rankedRpsError('room_close_conflict');
+  await Promise.all([releaseAccountGame(room.hostPlayerId,roomId),releaseAccountGame(room.guestPlayerId,roomId)]);
   return { ok: true, closed: true };
 }
 async function actionRoomSetMode(event, body) {
@@ -3415,6 +3605,7 @@ async function actionSignalSend(event, body) {
   const payloadData = normalizeSignalPayload(type, rawPayload);
   const roomRow = roomId ? await kvGet(`room:${roomId}`) : null;
   const room = payload(roomRow);
+  await assertAccountGame(playerId, roomId, body.instanceId);
   if (!roomRow || room.roomSecretHash !== hash(roomSecret)) {
     return { ok: false, reason: 'room_not_found' };
   }
@@ -3467,6 +3658,9 @@ async function actionSignalPoll(event, body) {
     const checked = await checkRoomPreparation(roomId, roomRow);
     if (checked?.status === 'closed') return { ok: false, reason: 'room_closed' };
   }
+  if (room.inviteExpiresAt && now()>=num(room.inviteExpiresAt) && !room.guestPlayerId && room.status!=='closed') {
+    await endWaitingInvite(roomId,'expired'); return {ok:false,reason:'room_closed'};
+  }
   if (room.status === 'closed' || num(room.closedAt) > 0) {
     return { ok: false, reason: 'room_closed' };
   }
@@ -3479,6 +3673,7 @@ async function actionSignalPoll(event, body) {
   if (expectedPeerForPlayer(room, playerId) !== peerId) {
     return { ok: false, reason: 'peer_identity_mismatch' };
   }
+  await assertAccountGame(playerId,roomId,body.instanceId);
   const rows = await kvPrefix(`signal:${roomId}:${peerId}:`, 64);
   const messages = rows
     .map(payload)
@@ -3674,17 +3869,24 @@ async function actionPushSend(event, body) {
     gameId = tokenGameId;
     gameInviteExpiresAt = num(join.data.expiresAt);
     gameRoomId = sanitizeId(join.data.roomId);
+    const roomRow = await kvGet(`room:${gameRoomId}`); const room = payload(roomRow);
+    if (!roomRow || room.status === 'closed' || room.guestPlayerId || room.rankedMatchId) throw new Error('room_invite_unavailable');
+    if (room.invitedPlayerId) throw new Error('room_invite_already_sent');
+    gameInviteExpiresAt = Math.min(gameInviteExpiresAt, now()+120000);
+    if (!await kvCompareAndPut({row:roomRow,type:'room',owner:playerId,expiresAt:Math.max(num(roomRow.expires_at),now()+86400000),data:{...room,invitedPlayerId:toFriendId,inviteExpiresAt:gameInviteExpiresAt,updatedAt:now()}})) throw rankedRpsError('room_invite_conflict');
+    await kvPut({pk:`gameInviteDue:${gameRoomId}`,type:'gameInviteDue',owner:playerId,data:{roomId:gameRoomId,expiresAt:gameInviteExpiresAt}});
+
   }
   const createdAt = now();
   const expiresAt = kind === 'GAME_INVITE' ? Math.min(gameInviteExpiresAt || createdAt + 300000, createdAt + 300000) : createdAt + 7 * 24 * 60 * 60 * 1000;
-  await kvPut({ pk: `push:${toFriendId}:${createdAt.toString().padStart(13, '0')}_${pushId}`, type: 'push', owner: toFriendId, expiresAt, data: { pushId, fromFriendId: playerId, kind, gameId, joinToken, text, createdAt, expiresAt } });
   const profile = payload(await kvGet(`profile:${playerId}`));
   const fromName = safe(profile.displayName || body.displayName || 'Друг').slice(0, 80);
+  await kvPut({ pk: `push:${toFriendId}:${createdAt.toString().padStart(13, '0')}_${pushId}`, type: 'push', owner: toFriendId, expiresAt, data: { pushId, fromName, fromFriendId: playerId, kind, gameId, roomId:gameRoomId, joinToken, text, createdAt, expiresAt } });
   const isGameInvite = kind === 'GAME_INVITE';
   const webPush = await sendSystemWebPush({
     toPlayerId: toFriendId,
     title: `${isGameInvite ? '🎮' : '🔔'} ${fromName}`,
-    body: isGameInvite ? 'Приглашает в «Войну Сердец». Нажмите, чтобы принять приглашение.' : 'Ждёт вас в приложении',
+    body: isGameInvite ? 'Приглашает в рейтинговую «Войну Сердец», ставка 100 ♦. У вас 2 минуты, чтобы принять.' : 'Ждёт вас в приложении',
     url: isGameInvite ? `./?openFriends=1&gameInvite=${encodeURIComponent(pushId)}` : './?openFriends=1',
     tag: isGameInvite ? `game-${gameRoomId || pushId}` : `push-${pushId}`,
     requireInteraction: true,
@@ -3692,7 +3894,7 @@ async function actionPushSend(event, body) {
     fromFriendId: playerId,
     gameId
   });
-  return { ok: true, pushId, webPush };
+  return { ok: true, pushId, expiresAt, webPush };
 }
 async function actionPushPoll(event, body) {
   const { playerId } = await requirePlayer(event, body);
@@ -3707,6 +3909,12 @@ async function actionPushPoll(event, body) {
   for (const row of rows) {
     const item = payload(row);
     if (requestedPushId && item.pushId !== requestedPushId) continue;
+    if (item.kind === 'GAME_INVITE' && item.roomId) {
+      const room = payload(await kvGet(`room:${item.roomId}`));
+      if (room.inviteExpiresAt && now() >= num(room.inviteExpiresAt) && !room.guestPlayerId && room.status !== 'closed') await endWaitingInvite(item.roomId,'expired');
+      if (!room.roomId || room.status === 'closed' || room.guestPlayerId || now() >= num(item.expiresAt)) continue;
+    }
+
     const exp = num(item.expiresAt);
     const age = t - num(item.createdAt);
     const stale = (exp && exp < t) || (item.kind === 'GAME_INVITE' && age > 300000) || (item.kind === 'VOICE_CALL' && age > 120000);
@@ -8824,6 +9032,11 @@ const ACTIONS = {
   friend_invite_create: actionFriendInviteCreate,
   friend_invite_get: actionFriendInviteGet,
   friend_invite_accept: actionFriendInviteAccept,
+  game_draft: actionGameDraft,
+  game_resume: actionGameResume,
+  game_invite_decline: actionGameInviteDecline,
+  game_invite_sweep: actionGameInviteSweep,
+  game_legacy_purge: actionGameLegacyPurge,
   room_create: actionRoomCreate,
   room_join: actionRoomJoin,
   room_join_token_create: actionRoomJoinTokenCreate,
@@ -8993,6 +9206,12 @@ const handleRequest = async event => {
     }
     const fn = ACTIONS[action];
     if (!fn) return reply(event, 400, { ok: false, error: 'bad_action', allowed: Object.keys(ACTIONS).concat(['ping', 'init_schema']) });
+    if (['ranked_match_prepare','ranked_stake_prepare','ranked_rps_commit','ranked_rps_reveal','ranked_match_submit','ranked_match_abort','room_set_mode','room_join_token_create'].includes(action)) {
+      const auth=await requirePlayer(event,body);
+      const match=body.matchId ? payload(await kvGet(rankedMatchKey(body.matchId))) : null;
+      const ownedRoom=sanitizeId(body.roomId || match?.roomId);
+      if(ownedRoom) await assertAccountGame(auth.playerId,ownedRoom,body.instanceId);
+    }
     return reply(event, 200, await fn(event, body));
   } catch (e) {
     const msg = safe(e?.message || 'server_error');
@@ -12084,7 +12303,14 @@ const META_DIR = path.resolve(argv['out-dir'] || path.join(ROOT, '.meta'));
 const FUNCTIONS_META_DIR = path.join(META_DIR, 'functions');
 const CLOUD_FUNCTIONS_DIR = path.join(ROOT, 'cloud-functions');
 const MODE = String(argv.mode || 'both').toLowerCase();
-const CLOUD_FUNCTIONS = Object.freeze(['vi3-signaling', 'vi3na1bita-backup-proxy', 'vi3-webpush', 'vi3-loyalty-reminder']);
+const CLOUD_FUNCTIONS = Object.freeze(
+  fs.existsSync(CLOUD_FUNCTIONS_DIR)
+    ? fs.readdirSync(CLOUD_FUNCTIONS_DIR, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && entry.name !== 'node_modules' && !entry.name.startsWith('.'))
+      .map(entry => entry.name)
+      .sort()
+    : []
+);
 if (!fs.existsSync(META_DIR)) fs.mkdirSync(META_DIR, { recursive: true });
 if (!fs.existsSync(FUNCTIONS_META_DIR)) fs.mkdirSync(FUNCTIONS_META_DIR, { recursive: true });
 const FULL_FILE = path.join(META_DIR, 'project-full.txt');
@@ -19914,6 +20140,7 @@ export default {
 // FILE: /scripts/app.js
 (function (W, D) {
   'use strict';
+  const earlyInvites = import('./app/friends/invite-entry.js').then(module => { module.initMusicGameInvites(); void import('./core/yandex-auth.js').then(()=>module.openMusicGameInvite(W.location.href)); return module; }).catch(error => { console.warn('[Friends] invite entry unavailable',error?.name); return null; });
   const $ = id => D.getElementById(id),
     cl = id => $(id)?.click(),
     wt = async n => {
@@ -20083,6 +20310,10 @@ export default {
     if (!('serviceWorker' in navigator)) return;
     const openFromUrl = async raw => {
       try {
+        if (new URL(raw || W.location.href,W.location.href).searchParams.has('gameInvite')) {
+          const entry=await earlyInvites;
+          if(entry?.openMusicGameInvite(raw)) return;
+        }
         const u = new URL(raw || W.location.href, W.location.href),
           p = u.searchParams,
           g = !!(p.get('gcGame') || p.get('game') || p.get('join')),
@@ -20175,7 +20406,9 @@ export default {
       if (_i) return;
       _i = true;
       try {
-        await iM();
+        const boot = iM();
+        void earlyInvites.then(module => module?.openMusicGameInvite(W.location.href));
+        await boot;
         sH();
         sP();
         sS();
@@ -20192,12 +20425,12 @@ export default {
             W.history.replaceState(null, '', cleanUrl);
             await W.AlbumsManager?.loadAlbum?.(W.APP_CONFIG?.SPECIAL_PROFILE_KEY || '__profile__');
           } catch {}
-        } else if (hasGame || hasFriends) {
+        } else if ((hasGame || hasFriends) && !prms.has('gameInvite')) {
           try {
             await W.AlbumsManager?.loadAlbum?.(hasGame ? W.APP_CONFIG?.SPECIAL_GAMES_KEY || W.SPECIAL_GAMES_KEY || '__games__' : W.APP_CONFIG?.SPECIAL_FRIENDS_KEY || W.SPECIAL_FRIENDS_KEY || '__friends__');
           } catch {}
         }
-        await rP().catch(() => {});
+        if (!prms.has('gameInvite') && !new URLSearchParams(W.location.search).has('join')) await rP().catch(() => {});
         W.__appReady = true;
         W.dispatchEvent(new CustomEvent('app:ready'));
       } catch (e) {
@@ -20212,11 +20445,12 @@ export default {
 
 //=================================================
 // FILE: /scripts/app/friends/friends-block.js
+import { traceFriends } from '../../core/friends-diagnostics.js';
 import { requestSocialAction, getSocialServerBackoffState, getSocialSession, invalidateSocialSession } from '../../core/social-session.js';
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.5';
+const FRIENDS_BUILD = '9.6.7';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-ru-step4`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}`;
 let _socialSessionRetryAt = 0;
@@ -20491,6 +20725,7 @@ const handlePushes = async items => {
       });
       continue;
     }
+    if (push.kind === 'GAME_INVITE_ENDED') { W.NotificationSystem?.info?.(push.text || 'Приглашение закрыто'); continue; }
     if (push.kind === 'GAME_INVITE') {
       if (push.pushId && shownGameInvites.has(push.pushId)) continue;
       if (push.pushId) { shownGameInvites.add(push.pushId); if (shownGameInvites.size > 100) shownGameInvites.delete(shownGameInvites.values().next().value); }
@@ -20499,14 +20734,11 @@ const handlePushes = async items => {
         if (push.pushId) shownGameInvites.delete(push.pushId);
         throw new Error('game_invite_ui_unavailable');
       }
-      let name = 'Друг';
-      try {
-        const prof = await _core.getProfile(push.fromFriendId);
-        if (prof?.displayName) name = prof.displayName;
-      } catch {}
-      W.Modals?.choice?.({
+      const name = String(push.fromName || 'Друг'); // Never block the invitation on a profile request.
+      traceFriends('invite_modal',{outcome:'shown'});
+      const inviteModal = W.Modals?.choice?.({
         title: '🎮 Вызов на дуэль',
-        textHtml: `<b>${W.Utils?.escapeHtml?.(name) || name}</b> приглашает вас в игру <b>Война Сердец</b>.<br><br>Принять вызов?`,
+        textHtml: `<b>${W.Utils?.escapeHtml?.(name) || name}</b> приглашает вас в игру <b>Война Сердец</b>.<br><br>Рейтинговый бой, ставка 100 ♦.<br><span data-invite-countdown></span>`,
         actions: [
           {
             key: 'accept',
@@ -20517,6 +20749,8 @@ const handlePushes = async items => {
                 W.NotificationSystem?.warning?.('Игровое приглашение уже устарело');
                 return;
               }
+              if (Date.now() >= Number(push.expiresAt)) { W.NotificationSystem?.warning?.('Время приглашения истекло'); return; }
+              traceFriends('invite_accept',{outcome:'launch'});
               const u = new URL(W.location.href);
               u.searchParams.set('gcGame', push.gameId);
               u.searchParams.set('join', push.joinToken);
@@ -20529,9 +20763,24 @@ const handlePushes = async items => {
               W.NotificationSystem?.info?.('Открываем комнату. Подключение ещё не подтверждено.');
             }
           },
-          { key: 'reject', text: 'Позже', onClick: () => {} }
+          { key:'reject', text:'Отклонить', onClick:async()=>{
+            traceFriends('invite_decline',{outcome:'sent'});
+            try{await requestSocialAction('game_invite_decline',{joinToken:push.joinToken},{userInitiated:true});}
+            catch(error){W.NotificationSystem?.warning?.('Не удалось отправить отказ');}
+          }}
         ]
       });
+      const updateCountdown=()=>{
+        const left=Math.max(0,Math.ceil((Number(push.expiresAt)-Date.now())/1000));
+        const label=inviteModal?.querySelector('[data-invite-countdown]');
+        if(label)label.textContent=left>0?`Осталось ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`:'Время приглашения истекло';
+        const accept=inviteModal?.querySelector('[data-choice="accept"]');
+        if(accept)accept.disabled=left<=0;
+        return left;
+      };
+      updateCountdown();
+      const clock=setInterval(()=>{if(!inviteModal?.isConnected || updateCountdown()<=0)clearInterval(clock);},1000);
+
     }
   }
 };
@@ -20579,9 +20828,11 @@ const recoverClickedGameInvite = async pushId => {
   _inviteRecovery = (async () => {
     try {
       // Explicit user action. Exactly one read, no fast retry or bearer token in notification URL.
-      const result = await requestSocialAction('push_poll', { deviceId: 'invite_click', pushId: id });
+      traceFriends('invite_fetch',{outcome:'start'});
+      const result = await requestSocialAction('push_poll', { deviceId: 'invite_click', pushId: id }, {userInitiated:true});
       const invite = (result.items || []).find(item => item.pushId === id && item.kind === 'GAME_INVITE');
       if (!invite) { W.NotificationSystem?.warning?.('Приглашение истекло. Попросите друга отправить новое.'); return false; }
+      traceFriends('invite_fetch',{outcome:'ok'});
       await handlePushes([invite]);
       const url = new URL(W.location.href);
       if (url.searchParams.get('gameInvite') === id) {
@@ -20760,7 +21011,8 @@ const enableWebPushFromUi = async () => {
   }
 };
 const onGameInvite = async ({ friendId, gameId }) => {
-  D.querySelector('.vf-modal-ov')?.remove();
+  D.querySelectorAll('.vf-modal-ov').forEach(node => node.vfClose ? node.vfClose() : node.remove());
+  if (!D.querySelector('.vf-modal-ov')) [D.documentElement,D.body].forEach(node=>node.classList.remove('vf-modal-lock'));
   const u = new URL(W.location.href);
   u.searchParams.set('gcGame', gameId);
   u.searchParams.set('inviteFriend', friendId);
@@ -20912,6 +21164,11 @@ export const mountFriendsBlock = async ({ container } = {}) => {
   return true;
 };
 export default { mountFriendsBlock };
+
+export const recoverMusicGameInvite = async pushId => {
+  if (!W.Modals?.choice) await import('../../ui/modals.js');
+  return recoverClickedGameInvite(pushId);
+};
 
 //=================================================
 // FILE: /scripts/app/gallery-recommendation-cards.js
@@ -21540,7 +21797,7 @@ import { recordGameDiagnostic } from '../../core/cloud-usage-meter.js';
 import { requestSocialAction } from '../../core/social-session.js';
 import { getConfirmedListeningStats } from '../../analytics/confirmed-listening-stats.js';
 import { getLoyaltyState } from '../../analytics/loyalty-state.js';
-import { getEmbeddedFriendsRpcMethod } from 'https://vi3na1bita.website.yandexcloud.net/Friends/embedded-rpc-contract.js?v=9.6.5';
+import { getEmbeddedFriendsRpcMethod } from 'https://vi3na1bita.website.yandexcloud.net/Friends/embedded-rpc-contract.js?v=9.6.7';
 const W = window;
 const safe = v => String(v == null ? '' : v).trim();
 const n = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -21563,6 +21820,8 @@ const GAME_SIGNALING_SCOPES = Object.freeze({
     'friend_status_check',
     'profile_get',
     'rtc_config',
+    'game_draft',
+    'game_resume',
     'room_create',
     'room_join',
     'room_join_token_create',
@@ -21918,6 +22177,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
         const gcId = localStorage.getItem('intel:internal-user-id') || localStorage.getItem('deviceHash') || 'local';
         const storageKey = `gc_data_${gcId}`;
         const root = JSON.parse(localStorage.getItem(storageKey) || '{}');
+        if (save.key === 'matchDraft') Object.keys(root).filter(key => key.endsWith('_matchDraft')).forEach(key => delete root[key]);
         root[`${save.gameId}_${save.key}`] = save.data;
         localStorage.setItem(storageKey, JSON.stringify(root));
         if (['presets', 'uiSettings', 'matchDraft'].includes(save.key)) {
@@ -27025,6 +27285,7 @@ export default window.AppActivity;
 
 //=================================================
 // FILE: /scripts/core/cloud-usage-meter.js
+import { getFriendsDiagnostics } from './friends-diagnostics.js';
 const gameSafeCodes = new Set(["ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
 // Local bounded game diagnostics. Never stores RPC bodies, SDP, candidates or identifiers.
 const gameEvents = [];
@@ -27827,6 +28088,7 @@ export const buildCloudUsageReport = async () => {
       backupBlockReason: safe(backupScheduler?.blockReason),
       backupBlockUntil: number(backupScheduler?.blockUntil)
     },
+    friendsDiagnostics: getFriendsDiagnostics(),
     gameDiagnostics: getGameDiagnostics(),
     cloudUsage: snapshot
   };
@@ -27967,7 +28229,7 @@ export default window.CloudUsageMeter;
 //=================================================
 // FILE: /scripts/core/config.js
 export const APP_CONFIG = {
-  APP_VERSION: '9.6.5',
+  APP_VERSION: '9.6.7',
   BUILD_DATE: '2026-12-14',
   PROMOCODE: 'VITRINA2025',
   ICON_ALBUMS_ORDER: [
@@ -28227,6 +28489,7 @@ window.FavoritesManager = Favorites;
 
 //=================================================
 // FILE: /scripts/core/social-session.js
+import { traceFriends } from './friends-diagnostics.js';
 // Общая signed social session для Friends и Game Center.
 import { getDeviceContextForServer } from './device-context.js';
 import { isAppQuiet } from './app-activity.js';
@@ -28377,7 +28640,7 @@ export const getSocialSession = async ({ force = false, rejectedSession = '' } =
     }
   }
 };
-export const requestSocialAction = (action, data = {}, { retryAuth = true } = {}) => {
+const requestSocialActionRaw = (action, data = {}, { retryAuth = true, userInitiated = false } = {}) => {
   const cleanAction = safe(action);
   const coalesced = coalescedActions.has(cleanAction);
   const requestKey = coalesced
@@ -28390,7 +28653,7 @@ export const requestSocialAction = (action, data = {}, { retryAuth = true } = {}
     return actionRequests.get(requestKey);
   }
   const run = async () => {
-    if (quietBackgroundActions.has(cleanAction) && isAppQuiet()) {
+    if (!userInitiated && quietBackgroundActions.has(cleanAction) && isAppQuiet()) {
       recordSuppressedCloudAttempt({ action: cleanAction, reason: 'quiet_mode' });
       const error = new Error('app_quiet_mode');
       error.status = 0;
@@ -28472,6 +28735,21 @@ window.SocialSessionDiagnostics = {
 };
 
 export default { getSocialSession, invalidateSocialSession, requestSocialAction };
+
+export function requestSocialAction(action, data = {}, options = {}) {
+  const tracked = /^(friend|presence_|profile_|push_|chat_|voice_|game_|room_|signal_|ranked_|lan_|nearby_)/.test(String(action));
+  const start=performance.now();
+  if(tracked) traceFriends('rpc_start',{action,source:options.userInitiated?'user':'runtime'});
+  let task;
+  try {task=requestSocialActionRaw(action,data,options);} catch(error){task=Promise.reject(error);}
+  return Promise.resolve(task).then(result=>{
+    if(tracked) traceFriends('rpc_end',{action,durationMs:performance.now()-start,outcome:result?.ok===false?'rejected':'ok'});
+    return result;
+  },error=>{
+    if(tracked) traceFriends('rpc_end',{action,durationMs:performance.now()-start,status:error.status,outcome:error.status===429?'backoff':'error'});
+    throw error;
+  });
+};
 
 //=================================================
 // FILE: /scripts/core/timezone-policy.js
@@ -30681,7 +30959,7 @@ export default { openTrackStatisticsModal };
 //=================================================
 // FILE: /service-worker.js
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
-const SW_VERSION = '9.6.5';
+const SW_VERSION = '9.6.7';
 const SW_CACHE_REVISION = 'p2p-recovery-2';
 const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-1-ru-step5`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 let isAirplaneMode = false;
@@ -30835,6 +31113,14 @@ self.addEventListener('fetch', e => {
     } catch {
       return await cache.match(key) || new Response(null, { status: 503 });
     }
+  })());
+
+  // Refresh only the updated control modules; preserve media/audio cache namespaces.
+  const inviteModules = new Set(['/scripts/app.js','/scripts/core/social-session.js','/scripts/core/cloud-usage-meter.js','/scripts/core/friends-diagnostics.js','/scripts/app/friends/friends-block.js','/scripts/app/friends/invite-entry.js','/Friends/friends-core.js','/Friends/friends-ui.js']);
+  if(url.origin===self.location.origin && inviteModules.has(url.pathname)) return e.respondWith((async()=>{
+    const cache=await caches.open(CORE_CACHE), key=new Request(norm(url.href));
+    try {const response=await fetch(new Request(req,{cache:'no-cache'}));if(response.ok)await cache.put(key,response.clone());return response;}
+    catch {return await cache.match(key) || new Response(null,{status:503});}
   })());
 
   if (STATIC_SET.has(norm(url.href))) return e.respondWith((async () => {
