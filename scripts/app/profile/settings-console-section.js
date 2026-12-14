@@ -1,6 +1,6 @@
-import { getGameDiagnostics, copyCloudUsageReport, downloadCloudUsageReport, getCloudUsageSnapshot, resetCloudUsage } from '../../core/cloud-usage-meter.js';
+import { clearGameDiagnostics, getGameDiagnostics, copyCloudUsageReport, downloadCloudUsageReport, getCloudUsageSnapshot, resetCloudUsage } from '../../core/cloud-usage-meter.js';
 
-const esc = value => window.Utils?.escapeHtml?.(String(value || '')) || String(value || '');
+const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const bytes = value => window.Utils?.fmt?.bytes?.(Number(value || 0)) || `${Number(value || 0)} B`;
 const rub = value => `${Number(value || 0).toLocaleString('ru-RU', { minimumFractionDigits: 6, maximumFractionDigits: 6 })} ₽`;
 
@@ -15,8 +15,12 @@ export const bindConsoleSettingsSection = root => {
   if (!consoleRoot || consoleRoot._bound) return;
   consoleRoot._bound = true;
 
+  let gameFilter = 'all';
+  let paused = false;
   const render = () => {
     if (document.hidden || consoleRoot.closest('#set-console')?.offsetParent === null) return;
+    if (paused) return;
+    const openDetails = [...consoleRoot.querySelectorAll('details')].map(node => node.open);
     const snapshot = getCloudUsageSnapshot();
     const game = getGameDiagnostics();
     const lastError = game.events.filter(e => e.outcome === 'error').slice(-1)[0];
@@ -65,12 +69,16 @@ export const bindConsoleSettingsSection = root => {
       <details class="cloud-console-unknown"><summary>Что невозможно точно определить на устройстве</summary><ul>${snapshot.unknown.map(item => `<li>${esc(item)}</li>`).join('')}</ul></details>
       <div class="cloud-console-note cloud-console-note--warn">JSON-экспорт содержит безопасную хронологию, action patterns, initiator-файлы, quiet/hidden context, очереди и server metadata. Перед отправкой можно открыть файл обычным текстовым редактором.</div>
       <details class="cloud-console-unknown"><summary>Диагностика игрового моста: ${game.events.length} событий · ошибок ${game.errors} · вытеснено/ограничено ${game.dropped}</summary>
-        <p>Отдельно от HTTP-ошибок. Текущая страница, максимум 300 событий. Не полный журнал приложения. Входит в «Скачать JSON».</p>
+        <p>Отдельно от HTTP-ошибок. Локальный журнал за 24 часа, максимум 600 событий. Не полный журнал приложения. Входит в «Скачать JSON».</p>
         <p><b>Последний блокер:</b> ${esc(lastError?.action || 'не зафиксирован')} · HTTP ${esc(lastError?.status || '—')} · ${esc(lastError?.code || '—')}</p>
         <p>${esc(advice)}</p>
         <p>Матч: ${esc(lifecycle?.matchStatus || 'не наблюдался')} · ставка: ${esc(lifecycle?.economyStatus || 'не наблюдалась')} · на последнем ответе оставалось ${Math.ceil((lifecycle?.remainingMs || 0) / 1000)} с подготовки.</p>
         <p>Signaling: ${policy?.online ? 'polling остановлен, P2P открыт' : 'подключение/восстановление либо ещё нет событий'}. Ревизия: ${esc(game.events.slice(-1)[0]?.revision || 'нет')}.</p>
-        <ul>${game.events.slice(-20).map(item => `<li>${esc(new Date(item.at).toLocaleTimeString('ru-RU'))} · ${esc(item.stage)} · ${esc(item.action || item.label)} · ${esc(item.outcome)} HTTP ${esc(item.status)} ${esc(item.code)} · очередь ${esc(item.queueDepth)} · cooldown ${Math.ceil((item.retryInMs || 0) / 1000)} с · ${esc(item.peerState)} / ${esc(item.channelState)}</li>`).join('') || '<li>Событий пока нет. Откройте игру и повторите подключение после обновления всех компонентов.</li>'}</ul>
+        <p>Сохранение: ${esc(game.retention)}. Диагностика не отправляет дополнительные сетевые запросы.</p>
+        <ul>${renderFindings(game.findings || [])}</ul>
+        <p><button type="button" class="om-btn" data-game-filter="all">Все</button> <button type="button" class="om-btn" data-game-filter="errors">Ошибки</button> <button type="button" class="om-btn" data-game-filter="transport">WebRTC</button> <button type="button" class="om-btn" data-game-pause>Пауза</button> <button type="button" class="om-btn" data-game-clear>Очистить игровой журнал</button></p>
+        <p>Проверка риска: вывод экранируется; журнал содержит только разрешённые поля, без SDP, IP, токенов и содержимого сообщений. Отсутствие находок не подтверждает отсутствие уязвимостей.</p>
+        <ul>${game.events.filter(e => gameFilter === 'all' || (gameFilter === 'errors' ? ['error','timeout'].includes(e.outcome) : e.stage === 'network_status')).slice(-100).map(item => `<li>${esc(new Date(item.at).toLocaleTimeString('ru-RU'))} · ${esc(item.stage)} · ${esc(item.action || item.label)} · ${esc(item.outcome)} HTTP ${esc(item.status)} ${esc(item.code)} · очередь ${esc(item.queueDepth)} · cooldown ${Math.ceil((item.retryInMs || 0) / 1000)} с · ${esc(item.peerState)} / ${esc(item.channelState)} · ICE ${esc(item.iceState)} · SDP ${esc(item.signalingState)} · recovery #${esc(item.recoveryGeneration)} · restart ${item.iceRestartInFlight ? "да" : "нет"} · канал ${Math.round((item.channelOpenDurationMs || 0) / 1000)} с</li>`).join('') || '<li>Событий пока нет. Откройте игру и повторите подключение после обновления всех компонентов.</li>'}</ul>
       </details>
       <div class="om-actions">
         <button type="button" class="om-btn om-btn--primary" data-cloud-console-export>Скачать JSON</button>
@@ -78,9 +86,14 @@ export const bindConsoleSettingsSection = root => {
       </div>
       <button type="button" class="om-btn om-btn--danger-outline om-fullw" data-cloud-console-reset>Сбросить суточное окно</button>
     `;
+    consoleRoot.querySelectorAll('details').forEach((node, index) => { if (openDetails[index] !== undefined) node.open = openDetails[index]; });
   };
 
   consoleRoot.addEventListener('click', async event => {
+    const filter = event.target.closest('[data-game-filter]');
+    if (filter) { gameFilter = filter.dataset.gameFilter; paused = false; render(); return; }
+    if (event.target.closest('[data-game-pause]')) { paused = !paused; event.target.textContent = paused ? 'Продолжить' : 'Пауза'; if (!paused) render(); return; }
+    if (event.target.closest('[data-game-clear]')) { clearGameDiagnostics(); paused = false; render(); return; }
     const exportButton = event.target.closest('[data-cloud-console-export]');
     const copyButton = event.target.closest('[data-cloud-console-copy]');
     const resetButton = event.target.closest('[data-cloud-console-reset]');
