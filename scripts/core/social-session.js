@@ -245,7 +245,7 @@ window.SocialSessionDiagnostics = {
 
 export default { getSocialSession, invalidateSocialSession, requestSocialAction };
 
-export const requestSocialAction = (action, data = {}, options = {}) => {
+export function requestSocialAction(action, data = {}, options = {}) {
   const tracked = /^(friend|presence_|profile_|push_|chat_|voice_|game_|room_|signal_|ranked_|lan_|nearby_)/.test(String(action));
   const start=performance.now();
   if(tracked) traceFriends('rpc_start',{action,source:options.userInitiated?'user':'runtime'});
