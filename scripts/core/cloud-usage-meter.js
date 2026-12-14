@@ -1,4 +1,4 @@
-const gameSafeCodes = new Set(["ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
+const gameSafeCodes = new Set(["ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
 // Local bounded game diagnostics. Never stores RPC bodies, SDP, candidates or identifiers.
 const gameEvents = [];
 let gameDropped = 0;
@@ -10,7 +10,7 @@ export const recordGameDiagnostic = input => {
   const at = Date.now();
   if (at - gameRateAt >= 1000) { gameRateAt = at; gameRateCount = 0; }
   if (++gameRateCount > 30) { gameDropped++; return; }
-  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10', '20261210-room-lifecycle-12', '20261210-invite-idle-13'].includes(input.revision) ? input.revision : 'unknown',
+  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10', '20261210-room-lifecycle-12', '20261210-invite-idle-13', '20261214-stability-14'].includes(input.revision) ? input.revision : 'unknown',
     stage: input.stage,
     matchStatus: ['pending','forfeit_pending','settling','settled','forfeited','aborted','disputed','refunded'].includes(input.matchStatus) ? input.matchStatus : '',
     economyStatus: ['locking','funded','paying','paid','refunding','refunded','not_required'].includes(input.economyStatus) ? input.economyStatus : '',
@@ -22,6 +22,8 @@ export const recordGameDiagnostic = input => {
     code: gameSafeCodes.has(input.code) ? input.code : ['data_clone_error','post_message_failed','rpc_rejected','rpc_timeout','bridge_missing'].includes(input.code) ? input.code : '',
     label: ["waiting", "connecting", "transport connected", "online", "closed", "reconnecting", "ice failed", "send offer", "offer sent", "offer received", "send answer", "answer sent", "answer received", "send ice", "ice sent", "ice received", "ice retry", "signal retry", "signal wait", "signaling degraded", "presence degraded", "lan waiting", "lan connecting", "ice gathering slow"].includes(input.label) ? input.label : 'other',
     role: ['host','guest'].includes(input.role) ? input.role : '',
+    signalingState: ['stable','have-local-offer','have-remote-offer','have-local-pranswer','have-remote-pranswer','closed'].includes(input.signalingState) ? input.signalingState : '',
+    iceState: ['new','checking','connected','completed','disconnected','failed','closed'].includes(input.iceState) ? input.iceState : '',
     peerState: ['new','connecting','connected','disconnected','failed','closed'].includes(input.peerState) ? input.peerState : '',
     channelState: ['connecting','open','closing','closed'].includes(input.channelState) ? input.channelState : '',
     online: input.online === true,
@@ -176,6 +178,9 @@ window.addEventListener('pagehide', () => {
 }, { once: true });
 
 const normalizeServerUsage = raw => ({
+  queryDurationMs: number(raw?.queryDurationMs),
+  maxQueryDurationMs: number(raw?.maxQueryDurationMs),
+  failureSource: ['ydb_resource_exhausted','ydb_query_error'].includes(raw?.failureSource) ? raw.failureSource : '',
   queryCount: Math.floor(number(raw?.queryCount)),
   casAttempts: Math.floor(number(raw?.casAttempts)),
   casConflicts: Math.floor(number(raw?.casConflicts)),

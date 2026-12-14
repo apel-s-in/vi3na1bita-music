@@ -199,6 +199,7 @@ export const requestSocialAction = (action, data = {}, { retryAuth = true } = {}
       if (!response.ok || result.ok === false) {
         const error = new Error(result.error || result.reason || `http_${response.status}`);
         error.status = response.status;
+        error.code = ['ydb_resource_exhausted','ydb_query_error','server_rate_limited'].includes(result.errorCode) ? result.errorCode : '';
         error.action = cleanAction;
         error.retryAt = serverBackoffUntil;
         throw error;

@@ -66,7 +66,7 @@ const cachedStatic = async (request, mirrored) => {
 self.addEventListener('install', e => e.waitUntil((async () => {
   const cache = await caches.open(CORE_CACHE);
   // 20261210-invite-idle-13: same cache namespace, refresh patched modules and fill only missing shell entries.
-  const gamePatchAssets = new Set(["./scripts/app/friends/friends-block.js", "./scripts/app/games/bridge-host.js", "./scripts/app/games/host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/social-session.js"].map(norm)); // 20261210-invite-idle-13
+  const gamePatchAssets = new Set(["./scripts/app/games/bridge-host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/social-session.js"].map(norm)); // 20261214-stability-14
   const assets = [];
   for (const asset of new Set(STATIC_ASSETS)) {
     if (gamePatchAssets.has(norm(asset)) || !(await cache.match(new Request(norm(asset))))) assets.push(asset);

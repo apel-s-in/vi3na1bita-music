@@ -160,7 +160,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     signalingQueue = run.catch(() => null);
     return run.finally(() => { queueDepth--; });
   };
-  try { recordGameDiagnostic({ revision: '20261210-invite-idle-13', stage: 'host_ready', outcome: 'ok' }); } catch {}
+  try { recordGameDiagnostic({ revision: '20261214-stability-14', stage: 'host_ready', outcome: 'ok' }); } catch {}
   const capabilities = Object.freeze({ tower: crypto.randomUUID(), war_hearts: crypto.randomUUID() });
   const capabilityScopes = new Map([
     [capabilities.tower, 'tower'],
@@ -266,7 +266,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     const startedAt = Date.now();
     const traceRpc = (outcome, status, code = '') => {
       try {
-        recordGameDiagnostic({ revision: '20261210-invite-idle-13', stage: 'host_rpc',
+        recordGameDiagnostic({ revision: '20261214-stability-14', stage: 'host_rpc',
           action, outcome, status, code, queueDepth, retryInMs: Math.max(0, gameRetryAt - Date.now()), durationMs: Date.now() - startedAt });
       } catch {} // observability must never reject a game request
     };
@@ -293,7 +293,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       }
 
       if (result?.match) {
-        recordGameDiagnostic({ revision: '20261210-invite-idle-13', stage: 'lifecycle', action, outcome: 'ok',
+        recordGameDiagnostic({ revision: '20261214-stability-14', stage: 'lifecycle', action, outcome: 'ok',
           matchStatus: result.match.status, economyStatus: result.match.economy?.status,
           remainingMs: Math.max(0, Number(result.match.preparationDeadlineAt || 0) - Date.now()) });
       }
@@ -306,12 +306,13 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       });
     } catch (error) {
       if (Number(error?.status) === 429) gameRetryAt = Math.max(gameRetryAt, Number(error?.retryAt) || Date.now() + 5000);
-      traceRpc('error', Number(error?.status || 500), safe(error?.message));
+      traceRpc('error', Number(error?.status || 500), safe(error?.code || error?.message));
       send('GC_SIGNALING_RESPONSE', {
         requestId,
         ok: false,
         status: Number(error?.status || 500),
         retryAt: gameRetryAt,
+        errorCode: safe(error?.code),
         error: safe(error?.message || 'game_rpc_failed')
       });
     } finally {
@@ -370,7 +371,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     if (d.type === 'GC_SAVE_DATA') {
       const requestId = safe(d.payload?.requestId).slice(0, 80);
       const traceSave = (ok, status) => {
-        try { recordGameDiagnostic({ revision: '20261210-invite-idle-13', stage: 'host_save', action: 'game_save', outcome: ok ? 'ok' : 'error', status }); } catch {}
+        try { recordGameDiagnostic({ revision: '20261214-stability-14', stage: 'host_save', action: 'game_save', outcome: ok ? 'ok' : 'error', status }); } catch {}
         if (requestId) send('GC_SAVE_RESPONSE', { requestId, ok, status });
       };
       try {
