@@ -205,13 +205,16 @@ function corsHeaders(event) {
   } else {
     allow = CFG.corsOrigins[0] || '*';
   }
-  return { 'Access-Control-Allow-Origin': allow, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': reqHeaders || 'Content-Type, Accept, X-Requested-With, X-Vi3-Session, X-Yandex-OAuth, X-Vi3-Admin', 'Access-Control-Max-Age': '86400', Vary: 'Origin' };
+  return { 'Access-Control-Allow-Origin': allow, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': reqHeaders || 'Content-Type, Accept, X-Requested-With, X-Vi3-Session, X-Yandex-OAuth, X-Vi3-Admin', 'Access-Control-Max-Age': '86400', 'Access-Control-Expose-Headers': 'Retry-After', Vary: 'Origin' };
 }
 function attachUsage(body) {
   const context = currentUsage();
   if (!context || !body || typeof body !== 'object' || Array.isArray(body)) return body;
 
   const usage = {
+    queryDurationMs: context.queryDurationMs || 0,
+    maxQueryDurationMs: context.maxQueryDurationMs || 0,
+    failureSource: context.failureSource || '',
     queryCount: context.queryCount,
     casAttempts: context.casAttempts,
     casConflicts: context.casConflicts,
@@ -230,7 +233,7 @@ function attachUsage(body) {
   return output;
 }
 function reply(event, statusCode, body) {
-  return { statusCode, headers: { ...corsHeaders(event), 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }, body: JSON.stringify(attachUsage(body)) };
+  return { statusCode, headers: { ...corsHeaders(event), 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...(statusCode === 429 ? { 'Retry-After': '15' } : {}) }, body: JSON.stringify(attachUsage(body)) };
 }
 function sanitizeId(v, max = 96) {
   return safe(v)
@@ -447,7 +450,15 @@ async function query(sql, params = {}) {
   const usage = currentUsage();
   if (usage) usage.queryCount++;
   const driver = await getYdb();
-  return driver.tableClient.withSession(async session => session.executeQuery(sql, params));
+  const started = now();
+  try {
+    return await driver.tableClient.withSession(async session => session.executeQuery(sql, params));
+  } catch (error) {
+    if (usage) usage.failureSource = /RESOURCE_EXHAUSTED|ResourceExhausted/i.test(safe(error?.message)) ? 'ydb_resource_exhausted' : 'ydb_query_error';
+    throw error;
+  } finally {
+    if (usage) { const elapsed = Math.max(0, now() - started); usage.queryDurationMs = (usage.queryDurationMs || 0) + elapsed; usage.maxQueryDurationMs = Math.max(usage.maxQueryDurationMs || 0, elapsed); }
+  }
 }
 function schemaDdl() {
   return `CREATE TABLE \`${TABLE}\` (
@@ -7145,7 +7156,7 @@ async function actionRankedMatchCleanup(event, body) {
     cursors[kind] = rows.length === scanLimit ? safe(rows[rows.length - 1]?.pk) : '';
   }
   await kvPut({ pk: 'maintenance:ranked_cleanup_v12', type: 'maintenance', owner: '', data: { ...cursors, updatedAt: now() } });
-  return { ok: true, revision: '20261210-invite-idle-13', scanned, changed: results.filter(r => r.to !== 'error').length, errors: results.filter(r => r.to === 'error').length, more: due.length === limit || !!(cursors.matches || cursors.rooms), results };
+  return { ok: true, revision: '20261214-stability-14', scanned, changed: results.filter(r => r.to !== 'error').length, errors: results.filter(r => r.to === 'error').length, more: due.length === limit || !!(cursors.matches || cursors.rooms), results };
 }
 
 async function actionRankedMatchStatus(event, body) {
@@ -7160,8 +7171,14 @@ async function actionRankedMatchStatus(event, body) {
   if (isRankedTerminal(match.status) || match.status === 'settling') {
     return { ok: true, match: publicRankedMatch(match, playerId), settlementPending: !['paid','refunded','not_required'].includes(match.economy?.status) };
   }
+  const submissions = Object.values(match.submissions || {});
+  const noSubmissionDue = submissions.length === 0 && now() - num(match.createdAt) < RANKED_ABANDONED_TIMEOUT_MS;
+  const oneSubmissionNotDue = submissions.length === 1 && num(submissions[0]?.submittedAt) > 0 && now() - num(submissions[0].submittedAt) < RANKED_SUBMISSION_TIMEOUT_MS;
+  if (match.status === 'pending' && (roomLifecycle.started(match) || !roomLifecycle.preparationExpired(match, now())) && (noSubmissionDue || oneSubmissionNotDue)) {
+    return { ok: true, match: publicRankedMatch(match, playerId), nextPollMs: 6000 };
+  }
   const current = await reconcileRankedMatch(matchId);
-  return { ok: true, match: publicRankedMatch(current, playerId) };
+  return { ok: true, match: publicRankedMatch(current, playerId), nextPollMs: 6000 };
 }
 async function actionRankedStatsGet(event, body) {
   const { playerId } = await requirePlayer(event, body);
@@ -7632,7 +7649,7 @@ const handleRequest = async event => {
       return reply(event, 200, {
         ok: true,
         service: 'vi3-signaling',
-        gameLifecycle: { revision: '20261210-invite-idle-13', preparationTtlMs: roomLifecycle.PREPARATION_MS, battleBoundary: 'server_rps_resolved', expiryPolicy: 'idle_lease_no_runner', cleanupAction: 'ranked_match_cleanup' },
+        gameLifecycle: { revision: '20261214-stability-14', preparationTtlMs: roomLifecycle.PREPARATION_MS, battleBoundary: 'server_rps_resolved', expiryPolicy: 'idle_lease_no_runner', cleanupAction: 'ranked_match_cleanup' },
         ydbConfigured: !!(CFG.endpoint && CFG.database),
         ydbMetadataAuthAvailable,
         table: TABLE,
@@ -7731,8 +7748,8 @@ const handleRequest = async event => {
         status = 500;
       }
     }
-    console.error(JSON.stringify({ service: 'vi3-signaling', revision: '20261210-invite-idle-13', action, status, error: msg }));
-    return reply(event, status, { ok: false, error: msg });
+    console.error(JSON.stringify({ service: 'vi3-signaling', revision: '20261214-stability-14', action, status, error: msg }));
+    return reply(event, status, { ok: false, error: msg, errorCode: status === 429 ? (currentUsage()?.failureSource || 'server_rate_limited') : '', retryAfterMs: status === 429 ? 15000 : 0 });
   }
 };
 
