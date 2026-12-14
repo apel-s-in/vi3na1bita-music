@@ -140,7 +140,7 @@ F всегда относится к playing-context, а не к просто о
 [/scripts/app/push/] loyalty-reminders.js, web-push.js
 [/scripts/app/shards/] reward-notifier.js, view.js, wallet-service.js
 [/scripts/app/showcase/] actions.js, edit.js, index.js, lyrics-search.js, modals.js, playlists.js, render.js, search.js, store.js
-[/scripts/ci/] generate-listen-catalog.mjs, generate-lyrics-index.mjs, generate-p2p-catalog.mjs, generate-track-profiles-index.mjs, lint-sw.mjs, normalize-track-profile.mjs, sync-version.mjs, test-audio-sources.mjs, test-backup-coordinator.mjs, test-backup-scheduler.mjs, test-cloudru-worker.mjs, test-data-sources-browser.py, test-data-sources-real-worker.py, test-p2p.mjs, test-recommendation-score.mjs, test-stats-v5.mjs, test-track-similarity.mjs, validate-content.mjs, validate-contracts.mjs, validate-intel-profiles.mjs, validate-jsdelivr.mjs, validate-manifest.mjs
+[/scripts/ci/] generate-listen-catalog.mjs, generate-lyrics-index.mjs, generate-p2p-catalog.mjs, generate-track-profiles-index.mjs, lint-sw.mjs, normalize-track-profile.mjs, push-release.sh, sync-version.mjs, test-audio-sources.mjs, test-backup-coordinator.mjs, test-backup-scheduler.mjs, test-cloudru-worker.mjs, test-data-sources-browser.py, test-data-sources-real-worker.py, test-p2p.mjs, test-recommendation-score.mjs, test-stats-v5.mjs, test-track-similarity.mjs, validate-content.mjs, validate-contracts.mjs, validate-intel-profiles.mjs, validate-jsdelivr.mjs, validate-manifest.mjs
 [/scripts/ci/contracts/] backup-analytics.mjs
 [/scripts/core/] app-activity.js, audio-source-policy.js, bootstrap.js, cloud-usage-meter.js, config.js, device-context.js, device-identity.js, device-linking.js, device-profile.js, favorites-manager.js, friends-diagnostics.js, social-session.js, static-media-catalog.js, static-media.js, timezone-policy.js, utils.js, yandex-auth.js, yandex-backup-v7.js
 [/scripts/e2e/] favorites.spec.js, player.spec.js, playwright.config.js, utils.js
@@ -1162,6 +1162,9 @@ on:
     inputs:
       version: {description: "Новая версия приложения, например 8.8.3", required: true, type: string}
 
+env:
+  RELEASE_VERSION: ${{ inputs.version }}
+
 permissions: {contents: write}
 concurrency: {group: cross-repo-release, cancel-in-progress: false}
 
@@ -1169,14 +1172,14 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - {name: Checkout music repository, uses: actions/checkout@v5, with: {path: music, fetch-depth: 0, token: "${{ secrets.CROSS_REPO_RELEASE_TOKEN }}"}}
+      - {name: Checkout music repository, uses: actions/checkout@v5, with: {ref: main, path: music, fetch-depth: 0, token: "${{ secrets.CROSS_REPO_RELEASE_TOKEN }}"}}
       - {name: Checkout Friends repository, uses: actions/checkout@v5, with: {repository: apel-s-in/vi3na1bita-friends, ref: main, path: friends, fetch-depth: 0, token: "${{ secrets.CROSS_REPO_RELEASE_TOKEN }}"}}
       - {name: Checkout Game Center repository, uses: actions/checkout@v5, with: {repository: apel-s-in/vi3na1bita-games, ref: main, path: games, fetch-depth: 0, token: "${{ secrets.CROSS_REPO_RELEASE_TOKEN }}"}}
       - {name: Checkout War Hearts repository, uses: actions/checkout@v5, with: {repository: apel-s-in/vi3na1bita_war_hearts, ref: main, path: war_hearts, fetch-depth: 0, token: "${{ secrets.CROSS_REPO_RELEASE_TOKEN }}"}}
       - {name: Setup Node.js, uses: actions/setup-node@v5, with: {node-version: "24"}}
 
       - name: Synchronize release version
-        run: node music/scripts/ci/sync-version.mjs --music-root=music --friends-root=friends --games-root=games --war-hearts-root=war_hearts --version="${{ inputs.version }}"
+        run: node music/scripts/ci/sync-version.mjs --music-root=music --friends-root=friends --games-root=games --war-hearts-root=war_hearts --version="$RELEASE_VERSION"
 
       - name: Validate synchronized versions
         run: node music/scripts/ci/sync-version.mjs --check --music-root=music --friends-root=friends --games-root=games --war-hearts-root=war_hearts
@@ -1218,7 +1221,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add index.html friends-core.js friends-ui.js chat-text-ui.js voice-call-ui.js crypto-devices-ui.js embedded-rpc-contract.js modal-adapter.js
-          if git diff --cached --quiet; then echo "Friends repository already synchronized"; else git commit -m "Release: sync Friends build v${{ inputs.version }}"; git push origin HEAD:main; fi
+          if git diff --cached --quiet; then echo "Friends repository already synchronized"; else git commit -m "Release: sync Friends build v$RELEASE_VERSION"; bash "$GITHUB_WORKSPACE/music/scripts/ci/push-release.sh" main; fi
 
       - name: Commit Game Center version
         working-directory: games
@@ -1226,7 +1229,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add common/friends-embed.js src/app.js
-          if git diff --cached --quiet; then echo "Game Center repository already synchronized"; else git commit -m "Release: sync Game Center build v${{ inputs.version }}"; git push origin HEAD:main; fi
+          if git diff --cached --quiet; then echo "Game Center repository already synchronized"; else git commit -m "Release: sync Game Center build v$RELEASE_VERSION"; bash "$GITHUB_WORKSPACE/music/scripts/ci/push-release.sh" main; fi
 
       - name: Commit War Hearts version
         working-directory: war_hearts
@@ -1234,7 +1237,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add src/app.js
-          if git diff --cached --quiet; then echo "War Hearts repository already synchronized"; else git commit -m "Release: sync War Hearts build v${{ inputs.version }}"; git push origin HEAD:main; fi
+          if git diff --cached --quiet; then echo "War Hearts repository already synchronized"; else git commit -m "Release: sync War Hearts build v$RELEASE_VERSION"; bash "$GITHUB_WORKSPACE/music/scripts/ci/push-release.sh" main; fi
 
       - name: Commit music version
         working-directory: music
@@ -1242,7 +1245,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .release/version.json scripts/core/config.js service-worker.js index.html scripts/app/friends/friends-block.js scripts/app/games/bridge-host.js
-          if git diff --cached --quiet; then echo "Music repository already synchronized"; else git commit -m "Release: v${{ inputs.version }}"; git push origin HEAD:${{ github.ref_name }}; fi
+          if git diff --cached --quiet; then echo "Music repository already synchronized"; else git commit -m "Release: v$RELEASE_VERSION"; bash "$GITHUB_WORKSPACE/music/scripts/ci/push-release.sh" main; fi
 
 //=================================================
 // FILE: /.github/workflows/validate.yml
