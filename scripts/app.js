@@ -1,5 +1,6 @@
 (function (W, D) {
   'use strict';
+  const earlyInvites = import('./app/friends/invite-entry.js').then(module => { module.initMusicGameInvites(); void import('./core/yandex-auth.js').then(()=>module.openMusicGameInvite(W.location.href)); return module; }).catch(error => { console.warn('[Friends] invite entry unavailable',error?.name); return null; });
   const $ = id => D.getElementById(id),
     cl = id => $(id)?.click(),
     wt = async n => {
@@ -169,6 +170,10 @@
     if (!('serviceWorker' in navigator)) return;
     const openFromUrl = async raw => {
       try {
+        if (new URL(raw || W.location.href,W.location.href).searchParams.has('gameInvite')) {
+          const entry=await earlyInvites;
+          if(entry?.openMusicGameInvite(raw)) return;
+        }
         const u = new URL(raw || W.location.href, W.location.href),
           p = u.searchParams,
           g = !!(p.get('gcGame') || p.get('game') || p.get('join')),
@@ -261,7 +266,9 @@
       if (_i) return;
       _i = true;
       try {
-        await iM();
+        const boot = iM();
+        void earlyInvites.then(module => module?.openMusicGameInvite(W.location.href));
+        await boot;
         sH();
         sP();
         sS();
@@ -278,12 +285,12 @@
             W.history.replaceState(null, '', cleanUrl);
             await W.AlbumsManager?.loadAlbum?.(W.APP_CONFIG?.SPECIAL_PROFILE_KEY || '__profile__');
           } catch {}
-        } else if (hasGame || hasFriends) {
+        } else if ((hasGame || hasFriends) && !prms.has('gameInvite')) {
           try {
             await W.AlbumsManager?.loadAlbum?.(hasGame ? W.APP_CONFIG?.SPECIAL_GAMES_KEY || W.SPECIAL_GAMES_KEY || '__games__' : W.APP_CONFIG?.SPECIAL_FRIENDS_KEY || W.SPECIAL_FRIENDS_KEY || '__friends__');
           } catch {}
         }
-        await rP().catch(() => {});
+        if (!prms.has('gameInvite') && !new URLSearchParams(W.location.search).has('join')) await rP().catch(() => {});
         W.__appReady = true;
         W.dispatchEvent(new CustomEvent('app:ready'));
       } catch (e) {

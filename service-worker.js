@@ -1,5 +1,5 @@
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
-const SW_VERSION = '9.6.6';
+const SW_VERSION = '9.6.5';
 const SW_CACHE_REVISION = 'p2p-recovery-2';
 const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-1-ru-step5`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 let isAirplaneMode = false;
@@ -153,6 +153,14 @@ self.addEventListener('fetch', e => {
     } catch {
       return await cache.match(key) || new Response(null, { status: 503 });
     }
+  })());
+
+  // Refresh only the updated control modules; preserve media/audio cache namespaces.
+  const inviteModules = new Set(['/scripts/app.js','/scripts/core/social-session.js','/scripts/core/cloud-usage-meter.js','/scripts/core/friends-diagnostics.js','/scripts/app/friends/friends-block.js','/scripts/app/friends/invite-entry.js','/Friends/friends-core.js','/Friends/friends-ui.js']);
+  if(url.origin===self.location.origin && inviteModules.has(url.pathname)) return e.respondWith((async()=>{
+    const cache=await caches.open(CORE_CACHE), key=new Request(norm(url.href));
+    try {const response=await fetch(new Request(req,{cache:'no-cache'}));if(response.ok)await cache.put(key,response.clone());return response;}
+    catch {return await cache.match(key) || new Response(null,{status:503});}
   })());
 
   if (STATIC_SET.has(norm(url.href))) return e.respondWith((async () => {

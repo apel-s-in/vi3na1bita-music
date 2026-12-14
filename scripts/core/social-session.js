@@ -1,3 +1,4 @@
+import { traceFriends } from './friends-diagnostics.js';
 // Общая signed social session для Friends и Game Center.
 import { getDeviceContextForServer } from './device-context.js';
 import { isAppQuiet } from './app-activity.js';
@@ -148,7 +149,7 @@ export const getSocialSession = async ({ force = false, rejectedSession = '' } =
     }
   }
 };
-export const requestSocialAction = (action, data = {}, { retryAuth = true } = {}) => {
+const requestSocialActionRaw = (action, data = {}, { retryAuth = true, userInitiated = false } = {}) => {
   const cleanAction = safe(action);
   const coalesced = coalescedActions.has(cleanAction);
   const requestKey = coalesced
@@ -161,7 +162,7 @@ export const requestSocialAction = (action, data = {}, { retryAuth = true } = {}
     return actionRequests.get(requestKey);
   }
   const run = async () => {
-    if (quietBackgroundActions.has(cleanAction) && isAppQuiet()) {
+    if (!userInitiated && quietBackgroundActions.has(cleanAction) && isAppQuiet()) {
       recordSuppressedCloudAttempt({ action: cleanAction, reason: 'quiet_mode' });
       const error = new Error('app_quiet_mode');
       error.status = 0;
@@ -243,3 +244,18 @@ window.SocialSessionDiagnostics = {
 };
 
 export default { getSocialSession, invalidateSocialSession, requestSocialAction };
+
+export const requestSocialAction = (action, data = {}, options = {}) => {
+  const tracked = /^(friend|presence_|profile_|push_|chat_|voice_|game_|room_|signal_|ranked_|lan_|nearby_)/.test(String(action));
+  const start=performance.now();
+  if(tracked) traceFriends('rpc_start',{action,source:options.userInitiated?'user':'runtime'});
+  let task;
+  try {task=requestSocialActionRaw(action,data,options);} catch(error){task=Promise.reject(error);}
+  return Promise.resolve(task).then(result=>{
+    if(tracked) traceFriends('rpc_end',{action,durationMs:performance.now()-start,outcome:result?.ok===false?'rejected':'ok'});
+    return result;
+  },error=>{
+    if(tracked) traceFriends('rpc_end',{action,durationMs:performance.now()-start,status:error.status,outcome:error.status===429?'backoff':'error'});
+    throw error;
+  });
+};

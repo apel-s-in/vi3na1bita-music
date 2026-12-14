@@ -1,8 +1,9 @@
+import { traceFriends } from '../../core/friends-diagnostics.js';
 import { requestSocialAction, getSocialServerBackoffState, getSocialSession, invalidateSocialSession } from '../../core/social-session.js';
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.6';
+const FRIENDS_BUILD = '9.6.5-invite-speed-2';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-ru-step4`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}`;
 let _socialSessionRetryAt = 0;
@@ -286,14 +287,11 @@ const handlePushes = async items => {
         if (push.pushId) shownGameInvites.delete(push.pushId);
         throw new Error('game_invite_ui_unavailable');
       }
-      let name = 'Друг';
-      try {
-        const prof = await _core.getProfile(push.fromFriendId);
-        if (prof?.displayName) name = prof.displayName;
-      } catch {}
-      W.Modals?.choice?.({
+      const name = String(push.fromName || 'Друг'); // Never block the invitation on a profile request.
+      traceFriends('invite_modal',{outcome:'shown'});
+      const inviteModal = W.Modals?.choice?.({
         title: '🎮 Вызов на дуэль',
-        textHtml: `<b>${W.Utils?.escapeHtml?.(name) || name}</b> приглашает вас в игру <b>Война Сердец</b>.<br><br>Рейтинговый бой, ставка 100 ♦. Принять до ${new Date(Number(push.expiresAt)).toLocaleTimeString()} (2 минуты после отправки)?`,
+        textHtml: `<b>${W.Utils?.escapeHtml?.(name) || name}</b> приглашает вас в игру <b>Война Сердец</b>.<br><br>Рейтинговый бой, ставка 100 ♦.<br><span data-invite-countdown></span>`,
         actions: [
           {
             key: 'accept',
@@ -305,6 +303,7 @@ const handlePushes = async items => {
                 return;
               }
               if (Date.now() >= Number(push.expiresAt)) { W.NotificationSystem?.warning?.('Время приглашения истекло'); return; }
+              traceFriends('invite_accept',{outcome:'launch'});
               const u = new URL(W.location.href);
               u.searchParams.set('gcGame', push.gameId);
               u.searchParams.set('join', push.joinToken);
@@ -317,12 +316,24 @@ const handlePushes = async items => {
               W.NotificationSystem?.info?.('Открываем комнату. Подключение ещё не подтверждено.');
             }
           },
-          { key: 'reject', text: 'Отказаться', onClick: async () => {
-            try { await requestSocialAction('game_invite_decline', {joinToken:push.joinToken}); }
-            catch (error) { W.NotificationSystem?.warning?.(error.message || 'Не удалось отправить отказ'); }
-          } }
+          { key:'reject', text:'Отклонить', onClick:async()=>{
+            traceFriends('invite_decline',{outcome:'sent'});
+            try{await requestSocialAction('game_invite_decline',{joinToken:push.joinToken},{userInitiated:true});}
+            catch(error){W.NotificationSystem?.warning?.('Не удалось отправить отказ');}
+          }}
         ]
       });
+      const updateCountdown=()=>{
+        const left=Math.max(0,Math.ceil((Number(push.expiresAt)-Date.now())/1000));
+        const label=inviteModal?.querySelector('[data-invite-countdown]');
+        if(label)label.textContent=left>0?`Осталось ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`:'Время приглашения истекло';
+        const accept=inviteModal?.querySelector('[data-choice="accept"]');
+        if(accept)accept.disabled=left<=0;
+        return left;
+      };
+      updateCountdown();
+      const clock=setInterval(()=>{if(!inviteModal?.isConnected || updateCountdown()<=0)clearInterval(clock);},1000);
+
     }
   }
 };
@@ -370,9 +381,11 @@ const recoverClickedGameInvite = async pushId => {
   _inviteRecovery = (async () => {
     try {
       // Explicit user action. Exactly one read, no fast retry or bearer token in notification URL.
-      const result = await requestSocialAction('push_poll', { deviceId: 'invite_click', pushId: id });
+      traceFriends('invite_fetch',{outcome:'start'});
+      const result = await requestSocialAction('push_poll', { deviceId: 'invite_click', pushId: id }, {userInitiated:true});
       const invite = (result.items || []).find(item => item.pushId === id && item.kind === 'GAME_INVITE');
       if (!invite) { W.NotificationSystem?.warning?.('Приглашение истекло. Попросите друга отправить новое.'); return false; }
+      traceFriends('invite_fetch',{outcome:'ok'});
       await handlePushes([invite]);
       const url = new URL(W.location.href);
       if (url.searchParams.get('gameInvite') === id) {
@@ -551,7 +564,8 @@ const enableWebPushFromUi = async () => {
   }
 };
 const onGameInvite = async ({ friendId, gameId }) => {
-  D.querySelector('.vf-modal-ov')?.remove();
+  D.querySelectorAll('.vf-modal-ov').forEach(node => node.vfClose ? node.vfClose() : node.remove());
+  if (!D.querySelector('.vf-modal-ov')) [D.documentElement,D.body].forEach(node=>node.classList.remove('vf-modal-lock'));
   const u = new URL(W.location.href);
   u.searchParams.set('gcGame', gameId);
   u.searchParams.set('inviteFriend', friendId);
@@ -703,3 +717,8 @@ export const mountFriendsBlock = async ({ container } = {}) => {
   return true;
 };
 export default { mountFriendsBlock };
+
+export const recoverMusicGameInvite = async pushId => {
+  if (!W.Modals?.choice) await import('../../ui/modals.js');
+  return recoverClickedGameInvite(pushId);
+};
