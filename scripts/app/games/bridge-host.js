@@ -25,6 +25,8 @@ const GAME_SIGNALING_SCOPES = Object.freeze({
     'friend_status_check',
     'profile_get',
     'rtc_config',
+    'game_draft',
+    'game_resume',
     'room_create',
     'room_join',
     'room_join_token_create',
@@ -380,6 +382,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
         const gcId = localStorage.getItem('intel:internal-user-id') || localStorage.getItem('deviceHash') || 'local';
         const storageKey = `gc_data_${gcId}`;
         const root = JSON.parse(localStorage.getItem(storageKey) || '{}');
+        if (save.key === 'matchDraft') Object.keys(root).filter(key => key.endsWith('_matchDraft')).forEach(key => delete root[key]);
         root[`${save.gameId}_${save.key}`] = save.data;
         localStorage.setItem(storageKey, JSON.stringify(root));
         if (['presets', 'uiSettings', 'matchDraft'].includes(save.key)) {

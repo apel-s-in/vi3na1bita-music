@@ -2,7 +2,7 @@ import { requestSocialAction, getSocialServerBackoffState, getSocialSession, inv
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.5';
+const FRIENDS_BUILD = '9.6.5-room-repair-20261214';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-ru-step4`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}`;
 let _socialSessionRetryAt = 0;
@@ -277,6 +277,7 @@ const handlePushes = async items => {
       });
       continue;
     }
+    if (push.kind === 'GAME_INVITE_ENDED') { W.NotificationSystem?.info?.(push.text || 'Приглашение закрыто'); continue; }
     if (push.kind === 'GAME_INVITE') {
       if (push.pushId && shownGameInvites.has(push.pushId)) continue;
       if (push.pushId) { shownGameInvites.add(push.pushId); if (shownGameInvites.size > 100) shownGameInvites.delete(shownGameInvites.values().next().value); }
@@ -292,7 +293,7 @@ const handlePushes = async items => {
       } catch {}
       W.Modals?.choice?.({
         title: '🎮 Вызов на дуэль',
-        textHtml: `<b>${W.Utils?.escapeHtml?.(name) || name}</b> приглашает вас в игру <b>Война Сердец</b>.<br><br>Принять вызов?`,
+        textHtml: `<b>${W.Utils?.escapeHtml?.(name) || name}</b> приглашает вас в игру <b>Война Сердец</b>.<br><br>Рейтинговый бой, ставка 100 ♦. Принять до ${new Date(Number(push.expiresAt)).toLocaleTimeString()} (2 минуты после отправки)?`,
         actions: [
           {
             key: 'accept',
@@ -303,6 +304,7 @@ const handlePushes = async items => {
                 W.NotificationSystem?.warning?.('Игровое приглашение уже устарело');
                 return;
               }
+              if (Date.now() >= Number(push.expiresAt)) { W.NotificationSystem?.warning?.('Время приглашения истекло'); return; }
               const u = new URL(W.location.href);
               u.searchParams.set('gcGame', push.gameId);
               u.searchParams.set('join', push.joinToken);
@@ -315,7 +317,10 @@ const handlePushes = async items => {
               W.NotificationSystem?.info?.('Открываем комнату. Подключение ещё не подтверждено.');
             }
           },
-          { key: 'reject', text: 'Позже', onClick: () => {} }
+          { key: 'reject', text: 'Отказаться', onClick: async () => {
+            try { await requestSocialAction('game_invite_decline', {joinToken:push.joinToken}); }
+            catch (error) { W.NotificationSystem?.warning?.(error.message || 'Не удалось отправить отказ'); }
+          } }
         ]
       });
     }
