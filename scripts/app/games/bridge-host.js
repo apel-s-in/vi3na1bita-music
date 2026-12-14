@@ -160,7 +160,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     signalingQueue = run.catch(() => null);
     return run.finally(() => { queueDepth--; });
   };
-  try { recordGameDiagnostic({ revision: '20261210-room-lifecycle-12', stage: 'host_ready', outcome: 'ok' }); } catch {}
+  try { recordGameDiagnostic({ revision: '20261210-invite-idle-13', stage: 'host_ready', outcome: 'ok' }); } catch {}
   const capabilities = Object.freeze({ tower: crypto.randomUUID(), war_hearts: crypto.randomUUID() });
   const capabilityScopes = new Map([
     [capabilities.tower, 'tower'],
@@ -266,7 +266,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     const startedAt = Date.now();
     const traceRpc = (outcome, status, code = '') => {
       try {
-        recordGameDiagnostic({ revision: '20261210-room-lifecycle-12', stage: 'host_rpc',
+        recordGameDiagnostic({ revision: '20261210-invite-idle-13', stage: 'host_rpc',
           action, outcome, status, code, queueDepth, retryInMs: Math.max(0, gameRetryAt - Date.now()), durationMs: Date.now() - startedAt });
       } catch {} // observability must never reject a game request
     };
@@ -293,7 +293,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       }
 
       if (result?.match) {
-        recordGameDiagnostic({ revision: '20261210-room-lifecycle-12', stage: 'lifecycle', action, outcome: 'ok',
+        recordGameDiagnostic({ revision: '20261210-invite-idle-13', stage: 'lifecycle', action, outcome: 'ok',
           matchStatus: result.match.status, economyStatus: result.match.economy?.status,
           remainingMs: Math.max(0, Number(result.match.preparationDeadlineAt || 0) - Date.now()) });
       }
@@ -341,6 +341,23 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       } catch {}
       return;
     }
+    if (d.type === 'GC_ARCHIVE_PENDING_MATCH') {
+      const requestId = safe(d.payload?.requestId).slice(0, 80);
+      try {
+        requireCapability(d.payload, ['war_hearts']);
+        const draft = d.payload?.draft;
+        if (!draft?.ranked?.matchId || JSON.stringify(draft).length > 192 * 1024) throw new Error('pending_match_invalid');
+        const gcId = localStorage.getItem('intel:internal-user-id') || localStorage.getItem('deviceHash') || 'local';
+        const key = `gc_pending_settlements_${gcId}`;
+        const previous = JSON.parse(localStorage.getItem(key) || '[]');
+        const list = Array.isArray(previous) ? previous : [];
+        const other = list.filter(item => item?.ranked?.matchId !== draft.ranked.matchId);
+        if (other.length >= 20) throw new Error('pending_match_archive_full');
+        localStorage.setItem(key, JSON.stringify([...other, draft]));
+        send('GC_ARCHIVE_RESPONSE', { requestId, ok: true });
+      } catch (error) { send('GC_ARCHIVE_RESPONSE', { requestId, ok: false, error: safe(error?.message) }); }
+      return;
+    }
     if (d.type === 'GC_CLEAR_JOIN_INTENT') {
       try {
         requireCapability(d.payload, ['war_hearts']);
@@ -353,7 +370,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     if (d.type === 'GC_SAVE_DATA') {
       const requestId = safe(d.payload?.requestId).slice(0, 80);
       const traceSave = (ok, status) => {
-        try { recordGameDiagnostic({ revision: '20261210-room-lifecycle-12', stage: 'host_save', action: 'game_save', outcome: ok ? 'ok' : 'error', status }); } catch {}
+        try { recordGameDiagnostic({ revision: '20261210-invite-idle-13', stage: 'host_save', action: 'game_save', outcome: ok ? 'ok' : 'error', status }); } catch {}
         if (requestId) send('GC_SAVE_RESPONSE', { requestId, ok, status });
       };
       try {

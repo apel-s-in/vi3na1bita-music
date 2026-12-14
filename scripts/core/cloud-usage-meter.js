@@ -10,7 +10,7 @@ export const recordGameDiagnostic = input => {
   const at = Date.now();
   if (at - gameRateAt >= 1000) { gameRateAt = at; gameRateCount = 0; }
   if (++gameRateCount > 30) { gameDropped++; return; }
-  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10', '20261210-room-lifecycle-12'].includes(input.revision) ? input.revision : 'unknown',
+  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10', '20261210-room-lifecycle-12', '20261210-invite-idle-13'].includes(input.revision) ? input.revision : 'unknown',
     stage: input.stage,
     matchStatus: ['pending','forfeit_pending','settling','settled','forfeited','aborted','disputed','refunded'].includes(input.matchStatus) ? input.matchStatus : '',
     economyStatus: ['locking','funded','paying','paid','refunding','refunded','not_required'].includes(input.economyStatus) ? input.economyStatus : '',

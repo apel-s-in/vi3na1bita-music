@@ -147,6 +147,14 @@ export const renderGameCenterHost = async ({ container } = {}) => {
     } catch {}
     if (btn) btn.textContent = 'Комната открыта';
   };
+  if (W.__gcJoinRequestHandler) W.removeEventListener('games:join-request', W.__gcJoinRequestHandler);
+  W.__gcJoinRequestHandler = () => {
+    if (!container.isConnected || !getInviteParams().hasInvite) return;
+    bridge?.destroy?.(); bridge = null;
+    if (btn) btn.disabled = false;
+    mountGameCenter();
+  };
+  W.addEventListener('games:join-request', W.__gcJoinRequestHandler);
   btn?.addEventListener('click', mountGameCenter);
   const invite = getInviteParams();
   if (invite.hasInvite || invite.isSendingInvite) {

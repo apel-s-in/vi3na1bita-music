@@ -169,7 +169,7 @@ export const requestSocialAction = (action, data = {}, { retryAuth = true } = {}
       error.quiet = true;
       throw error;
     }
-    if (Date.now() < serverBackoffUntil && !isRealtimeAction(cleanAction)) {
+    if (Date.now() < serverBackoffUntil) {
       recordSuppressedCloudAttempt({ action: cleanAction, reason: 'server_backoff' });
       const error = new Error('social_server_backoff_active');
       error.status = 429;
@@ -179,7 +179,7 @@ export const requestSocialAction = (action, data = {}, { retryAuth = true } = {}
     }
     const session = await getSocialSession();
     const request = async currentSession => {
-      if (!isRealtimeAction(cleanAction)) assertServerAvailable(cleanAction);
+      assertServerAvailable(cleanAction);
       const { response, result } = await meteredJsonFetch(SIGNALING_URL, {
         action: cleanAction,
         init: {

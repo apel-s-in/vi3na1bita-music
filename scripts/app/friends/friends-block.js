@@ -1,4 +1,4 @@
-import { getSocialServerBackoffState, getSocialSession, invalidateSocialSession } from '../../core/social-session.js';
+import { requestSocialAction, getSocialServerBackoffState, getSocialSession, invalidateSocialSession } from '../../core/social-session.js';
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
@@ -224,10 +224,11 @@ const isStaleSessionPush = push => {
   const expiresAt = Number(push.expiresAt || 0);
   const age = createdAt ? t - createdAt : 0;
   if (expiresAt && expiresAt < t) return true;
-  if (push.kind === 'GAME_INVITE' && age > 120000) return true;
+  if (push.kind === 'GAME_INVITE' && age > 300000) return true;
   if (push.kind === 'VOICE_CALL' && age > 120000) return true;
   return false;
 };
+const shownGameInvites = new Set();
 const handlePushes = async items => {
   for (const push of items) {
     if (isStaleSessionPush(push)) continue;
@@ -277,6 +278,13 @@ const handlePushes = async items => {
       continue;
     }
     if (push.kind === 'GAME_INVITE') {
+      if (push.pushId && shownGameInvites.has(push.pushId)) continue;
+      if (push.pushId) { shownGameInvites.add(push.pushId); if (shownGameInvites.size > 100) shownGameInvites.delete(shownGameInvites.values().next().value); }
+      if (!W.Modals?.choice) {
+        W.NotificationSystem?.warning?.('Приглашение в «Войну Сердец» получено. Откройте раздел «Друзья» повторно.');
+        if (push.pushId) shownGameInvites.delete(push.pushId);
+        throw new Error('game_invite_ui_unavailable');
+      }
       let name = 'Друг';
       try {
         const prof = await _core.getProfile(push.fromFriendId);
@@ -298,9 +306,13 @@ const handlePushes = async items => {
               const u = new URL(W.location.href);
               u.searchParams.set('gcGame', push.gameId);
               u.searchParams.set('join', push.joinToken);
+              u.searchParams.delete('gameInvite');
+              u.searchParams.delete('openFriends');
               W.history.pushState(null, '', u.toString());
-              W.AlbumsManager?.loadAlbum?.(W.APP_CONFIG?.SPECIAL_GAMES_KEY || '__games__');
-              W.NotificationSystem?.success?.('Подключаемся к бою...');
+              const gamesKey = W.APP_CONFIG?.SPECIAL_GAMES_KEY || '__games__';
+              if (W.AlbumsManager?.getCurrentAlbum?.() === gamesKey) W.dispatchEvent(new CustomEvent('games:join-request'));
+              else await W.AlbumsManager?.loadAlbum?.(gamesKey);
+              W.NotificationSystem?.info?.('Открываем комнату. Подключение ещё не подтверждено.');
             }
           },
           { key: 'reject', text: 'Позже', onClick: () => {} }
@@ -344,6 +356,31 @@ const syncWebPushIfAllowed = async () => {
       if (isFriendsRuntimeActive()) startPushPolling();
     }
   } catch {}
+};
+let _inviteRecovery = null;
+const recoverClickedGameInvite = async pushId => {
+  if (_inviteRecovery) return _inviteRecovery;
+  const id = String(pushId || '').trim();
+  if (!/^[A-Za-z0-9_-]{1,120}$/.test(id)) return false;
+  _inviteRecovery = (async () => {
+    try {
+      // Explicit user action. Exactly one read, no fast retry or bearer token in notification URL.
+      const result = await requestSocialAction('push_poll', { deviceId: 'invite_click', pushId: id });
+      const invite = (result.items || []).find(item => item.pushId === id && item.kind === 'GAME_INVITE');
+      if (!invite) { W.NotificationSystem?.warning?.('Приглашение истекло. Попросите друга отправить новое.'); return false; }
+      await handlePushes([invite]);
+      const url = new URL(W.location.href);
+      if (url.searchParams.get('gameInvite') === id) {
+        url.searchParams.delete('gameInvite'); W.history.replaceState(null, '', url.href);
+      }
+      return true;
+    } catch (error) {
+      const seconds = Math.max(1, Math.ceil(((Number(error?.retryAt) || Date.now() + 10000) - Date.now()) / 1000));
+      W.NotificationSystem?.warning?.(`Приглашение не загружено. Повторите нажатие на уведомление через ${seconds} с.`);
+      return false;
+    }
+  })();
+  try { return await _inviteRecovery; } finally { _inviteRecovery = null; }
 };
 const recoverPendingPushes = async () => {
   if (D.hidden || !isFriendsRuntimeActive() || !_core?.isReady?.() || _pushBusy) return false;
@@ -576,10 +613,14 @@ export const mountFriendsBlock = async ({ container } = {}) => {
     },
     onVoiceStateChange: publishVoiceActivity
   });
+  const clickedBeforeIdentity = new URL(W.location.href).searchParams.get('gameInvite');
+  if (clickedBeforeIdentity) await recoverClickedGameInvite(clickedBeforeIdentity);
   await applyIdentity();
   const url = new URL(W.location.href);
   const chatWith = url.searchParams.get('chatWith');
   const voiceWith = url.searchParams.get('voiceWith');
+  const clickedGameInvite = url.searchParams.get('gameInvite');
+  if (clickedGameInvite) await recoverClickedGameInvite(clickedGameInvite);
   if (chatWith && _core?.isReady?.()) {
     setTimeout(() => openFriendsChat(chatWith), 350);
     url.searchParams.delete('chatWith');
@@ -636,17 +677,23 @@ export const mountFriendsBlock = async ({ container } = {}) => {
           if (friendId) await openFriendsChat(friendId);
           return;
         }
+        if (kind === 'GAME_INVITE') {
+          const id = url.searchParams.get('gameInvite');
+          if (id) { await recoverClickedGameInvite(id); return; }
+        }
         if (kind === 'VOICE_CALL' || kind === 'GAME_INVITE') {
           const friendsKey = W.APP_CONFIG?.SPECIAL_FRIENDS_KEY || FRIENDS_KEY;
           if (!isFriendsSectionActive()) {
             await W.AlbumsManager?.loadAlbum?.(friendsKey);
           }
           await resumeFriendsBackgroundTasks();
+          await recoverPendingPushes();
         }
       } catch {}
     };
     navigator.serviceWorker?.addEventListener?.('message', onSwPushClick);
-    W.addEventListener('message', onSwPushClick);
+    // Service-worker messages only; do not accept spoofed page/iframe invite navigation.
+
   }
   return true;
 };
