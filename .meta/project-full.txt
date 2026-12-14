@@ -14532,9 +14532,9 @@ export default { renderProfileShell };
 
 //=================================================
 // FILE: /scripts/app/profile/settings-console-section.js
-import { getGameDiagnostics, copyCloudUsageReport, downloadCloudUsageReport, getCloudUsageSnapshot, resetCloudUsage } from '../../core/cloud-usage-meter.js';
+import { clearGameDiagnostics, getGameDiagnostics, copyCloudUsageReport, downloadCloudUsageReport, getCloudUsageSnapshot, resetCloudUsage } from '../../core/cloud-usage-meter.js';
 
-const esc = value => window.Utils?.escapeHtml?.(String(value || '')) || String(value || '');
+const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const bytes = value => window.Utils?.fmt?.bytes?.(Number(value || 0)) || `${Number(value || 0)} B`;
 const rub = value => `${Number(value || 0).toLocaleString('ru-RU', { minimumFractionDigits: 6, maximumFractionDigits: 6 })} ₽`;
 
@@ -14549,8 +14549,12 @@ export const bindConsoleSettingsSection = root => {
   if (!consoleRoot || consoleRoot._bound) return;
   consoleRoot._bound = true;
 
+  let gameFilter = 'all';
+  let paused = false;
   const render = () => {
     if (document.hidden || consoleRoot.closest('#set-console')?.offsetParent === null) return;
+    if (paused) return;
+    const openDetails = [...consoleRoot.querySelectorAll('details')].map(node => node.open);
     const snapshot = getCloudUsageSnapshot();
     const game = getGameDiagnostics();
     const lastError = game.events.filter(e => e.outcome === 'error').slice(-1)[0];
@@ -14599,12 +14603,16 @@ export const bindConsoleSettingsSection = root => {
       <details class="cloud-console-unknown"><summary>Что невозможно точно определить на устройстве</summary><ul>${snapshot.unknown.map(item => `<li>${esc(item)}</li>`).join('')}</ul></details>
       <div class="cloud-console-note cloud-console-note--warn">JSON-экспорт содержит безопасную хронологию, action patterns, initiator-файлы, quiet/hidden context, очереди и server metadata. Перед отправкой можно открыть файл обычным текстовым редактором.</div>
       <details class="cloud-console-unknown"><summary>Диагностика игрового моста: ${game.events.length} событий · ошибок ${game.errors} · вытеснено/ограничено ${game.dropped}</summary>
-        <p>Отдельно от HTTP-ошибок. Текущая страница, максимум 300 событий. Не полный журнал приложения. Входит в «Скачать JSON».</p>
+        <p>Отдельно от HTTP-ошибок. Локальный журнал за 24 часа, максимум 600 событий. Не полный журнал приложения. Входит в «Скачать JSON».</p>
         <p><b>Последний блокер:</b> ${esc(lastError?.action || 'не зафиксирован')} · HTTP ${esc(lastError?.status || '—')} · ${esc(lastError?.code || '—')}</p>
         <p>${esc(advice)}</p>
         <p>Матч: ${esc(lifecycle?.matchStatus || 'не наблюдался')} · ставка: ${esc(lifecycle?.economyStatus || 'не наблюдалась')} · на последнем ответе оставалось ${Math.ceil((lifecycle?.remainingMs || 0) / 1000)} с подготовки.</p>
         <p>Signaling: ${policy?.online ? 'polling остановлен, P2P открыт' : 'подключение/восстановление либо ещё нет событий'}. Ревизия: ${esc(game.events.slice(-1)[0]?.revision || 'нет')}.</p>
-        <ul>${game.events.slice(-20).map(item => `<li>${esc(new Date(item.at).toLocaleTimeString('ru-RU'))} · ${esc(item.stage)} · ${esc(item.action || item.label)} · ${esc(item.outcome)} HTTP ${esc(item.status)} ${esc(item.code)} · очередь ${esc(item.queueDepth)} · cooldown ${Math.ceil((item.retryInMs || 0) / 1000)} с · ${esc(item.peerState)} / ${esc(item.channelState)}</li>`).join('') || '<li>Событий пока нет. Откройте игру и повторите подключение после обновления всех компонентов.</li>'}</ul>
+        <p>Сохранение: ${esc(game.retention)}. Диагностика не отправляет дополнительные сетевые запросы.</p>
+        <ul>${renderFindings(game.findings || [])}</ul>
+        <p><button type="button" class="om-btn" data-game-filter="all">Все</button> <button type="button" class="om-btn" data-game-filter="errors">Ошибки</button> <button type="button" class="om-btn" data-game-filter="transport">WebRTC</button> <button type="button" class="om-btn" data-game-pause>Пауза</button> <button type="button" class="om-btn" data-game-clear>Очистить игровой журнал</button></p>
+        <p>Проверка риска: вывод экранируется; журнал содержит только разрешённые поля, без SDP, IP, токенов и содержимого сообщений. Отсутствие находок не подтверждает отсутствие уязвимостей.</p>
+        <ul>${game.events.filter(e => gameFilter === 'all' || (gameFilter === 'errors' ? ['error','timeout'].includes(e.outcome) : e.stage === 'network_status')).slice(-100).map(item => `<li>${esc(new Date(item.at).toLocaleTimeString('ru-RU'))} · ${esc(item.stage)} · ${esc(item.action || item.label)} · ${esc(item.outcome)} HTTP ${esc(item.status)} ${esc(item.code)} · очередь ${esc(item.queueDepth)} · cooldown ${Math.ceil((item.retryInMs || 0) / 1000)} с · ${esc(item.peerState)} / ${esc(item.channelState)} · ICE ${esc(item.iceState)} · SDP ${esc(item.signalingState)} · recovery #${esc(item.recoveryGeneration)} · restart ${item.iceRestartInFlight ? "да" : "нет"} · канал ${Math.round((item.channelOpenDurationMs || 0) / 1000)} с</li>`).join('') || '<li>Событий пока нет. Откройте игру и повторите подключение после обновления всех компонентов.</li>'}</ul>
       </details>
       <div class="om-actions">
         <button type="button" class="om-btn om-btn--primary" data-cloud-console-export>Скачать JSON</button>
@@ -14612,9 +14620,14 @@ export const bindConsoleSettingsSection = root => {
       </div>
       <button type="button" class="om-btn om-btn--danger-outline om-fullw" data-cloud-console-reset>Сбросить суточное окно</button>
     `;
+    consoleRoot.querySelectorAll('details').forEach((node, index) => { if (openDetails[index] !== undefined) node.open = openDetails[index]; });
   };
 
   consoleRoot.addEventListener('click', async event => {
+    const filter = event.target.closest('[data-game-filter]');
+    if (filter) { gameFilter = filter.dataset.gameFilter; paused = false; render(); return; }
+    if (event.target.closest('[data-game-pause]')) { paused = !paused; event.target.textContent = paused ? 'Продолжить' : 'Пауза'; if (!paused) render(); return; }
+    if (event.target.closest('[data-game-clear]')) { clearGameDiagnostics(); paused = false; render(); return; }
     const exportButton = event.target.closest('[data-cloud-console-export]');
     const copyButton = event.target.closest('[data-cloud-console-copy]');
     const resetButton = event.target.closest('[data-cloud-console-reset]');
@@ -19476,6 +19489,14 @@ if(D.readyState==='loading')D.addEventListener('DOMContentLoaded',init);else ini
 const gameSafeCodes = new Set(["ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
 // Local bounded game diagnostics. Never stores RPC bodies, SDP, candidates or identifiers.
 const gameEvents = [];
+const GAME_STORAGE = 'vi3:game-diagnostics:v3';
+let gamePersistTimer = 0;
+let restoringGameEvents = false;
+const persistGameEvents = () => {
+  clearTimeout(gamePersistTimer); gamePersistTimer = 0;
+  try { localStorage.setItem(GAME_STORAGE, JSON.stringify({ savedAt: Date.now(), events: gameEvents, dropped: gameDropped })); } catch {}
+};
+window.addEventListener('pagehide', persistGameEvents);
 let gameDropped = 0;
 let gameRateAt = 0;
 let gameRateCount = 0;
@@ -19484,9 +19505,13 @@ export const recordGameDiagnostic = input => {
   if (!input || !gameStages.has(input.stage)) return;
   const at = Date.now();
   if (at - gameRateAt >= 1000) { gameRateAt = at; gameRateCount = 0; }
-  if (++gameRateCount > 30) { gameDropped++; return; }
-  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10', '20261210-room-lifecycle-12', '20261210-invite-idle-13', '20261214-stability-14'].includes(input.revision) ? input.revision : 'unknown',
+  if (!restoringGameEvents && ++gameRateCount > 30) { gameDropped++; return; }
+  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10', '20261210-room-lifecycle-12', '20261210-invite-idle-13', '20261214-stability-14', '20261214-stability-15'].includes(input.revision) ? input.revision : 'unknown',
     stage: input.stage,
+    recoveryGeneration: Math.min(10000, Math.max(0, Number(input.recoveryGeneration) || 0)),
+    channelOpenDurationMs: Math.min(86400000, Math.max(0, Number(input.channelOpenDurationMs) || 0)),
+    lastRemoteSignalAgeMs: Math.min(86400000, Math.max(0, Number(input.lastRemoteSignalAgeMs) || 0)),
+    iceRestartInFlight: input.iceRestartInFlight === true,
     matchStatus: ['pending','forfeit_pending','settling','settled','forfeited','aborted','disputed','refunded'].includes(input.matchStatus) ? input.matchStatus : '',
     economyStatus: ['locking','funded','paying','paid','refunding','refunded','not_required'].includes(input.economyStatus) ? input.economyStatus : '',
     remainingMs: Math.min(86400000, Math.max(0, Number(input.remainingMs) || 0)),
@@ -19504,14 +19529,45 @@ export const recordGameDiagnostic = input => {
     online: input.online === true,
     status: Number.isFinite(input.status) ? Math.max(0, Math.min(599, input.status)) : 0,
     durationMs: Number.isFinite(input.durationMs) ? Math.max(0, Math.min(3600000, Math.round(input.durationMs))) : 0 };
-  if (gameEvents.length >= 300) { gameEvents.shift(); gameDropped++; }
+  if (gameEvents.length >= 600) { gameEvents.shift(); gameDropped++; }
   gameEvents.push(row);
+  if (restoringGameEvents) return;
+  if (!gamePersistTimer) gamePersistTimer = setTimeout(persistGameEvents, 1500);
   // Existing console refresh is throttled by its subscriber.
   window.dispatchEvent(new CustomEvent('cloud-usage:updated'));
 };
+// Revalidate persisted fields through the same allowlist; never replay arbitrary JSON.
+try {
+  const raw = localStorage.getItem(GAME_STORAGE);
+  const stored = raw && raw.length < 1500000 ? JSON.parse(raw) : null;
+  if (stored && Date.now() - stored.savedAt < 86400000 && Array.isArray(stored.events)) {
+    restoringGameEvents = true;
+    for (const event of stored.events.slice(-600)) {
+      if (!Number.isFinite(event.at) || event.at > Date.now() || Date.now() - event.at > 86400000) continue;
+      const size = gameEvents.length;
+      recordGameDiagnostic(event);
+      if (gameEvents.length > size) gameEvents[gameEvents.length - 1].at = event.at;
+    }
+    gameDropped = Math.max(0, Math.min(1000000, Number(stored.dropped) || 0));
+  }
+} catch {} finally { restoringGameEvents = false; }
+export const clearGameDiagnostics = () => {
+  gameEvents.length = 0; gameDropped = 0; persistGameEvents();
+  window.dispatchEvent(new CustomEvent('cloud-usage:updated'));
+};
+const analyzeGameEvents = () => {
+  const findings = [];
+  const has = predicate => gameEvents.some(predicate);
+  if (has(e => e.code === 'ydb_resource_exhausted')) findings.push({ code: 'ydb_resource_exhausted', message: 'YDB отклоняла запросы. Проверить RU/s и нагрузку в момент ошибки; HTTP 429 сам по себе не определяет лимит.' });
+  if (has(e => e.label === 'ice failed')) findings.push({ code: 'ice_failed', message: 'Зафиксирован отказ ICE. Сопоставьте состояния обоих устройств; причина разрыва ещё не установлена.' });
+  if (has(e => ['data_clone_error','post_message_failed','bridge_missing'].includes(e.code))) findings.push({ code: 'bridge_failure', message: 'Есть отказ postMessage-моста до сетевого запроса.' });
+  if (has(e => e.revision === 'unknown')) findings.push({ code: 'revision_unknown', message: 'Есть события неизвестной ревизии: возможны старые файлы или неполное обновление.' });
+  if (!has(e => e.stage === 'network_status')) findings.push({ code: 'transport_not_observed', message: 'Нет событий WebRTC. Это пробел наблюдения, а не подтверждение отсутствия ошибки.' });
+  return findings;
+};
 export const getGameDiagnostics = () => ({
   schema: 'vi3-game-diagnostics-v2', hostObserved: gameEvents.some(row => row.stage === 'host_ready' || row.stage === 'host_rpc'), networkObserved: gameEvents.some(row => row.stage === 'network_status'), scope: 'game_network_bridge_only',
-  retention: 'current_page_memory_only', capacity: 300, dropped: gameDropped,
+  retention: 'local_device_24h_bounded', capacity: 600, findings: analyzeGameEvents(), dropped: gameDropped,
   errors: gameEvents.filter(row => ['error','timeout'].includes(row.outcome)).length,
   events: gameEvents.map(row => ({ ...row }))
 });
@@ -20254,8 +20310,7 @@ export const copyCloudUsageReport = async () => {
 };
 
 export const resetCloudUsage = () => {
-  gameEvents.length = 0;
-  gameDropped = 0;
+  clearGameDiagnostics();
   state = empty();
   maxInFlight = inFlight;
   saveState();

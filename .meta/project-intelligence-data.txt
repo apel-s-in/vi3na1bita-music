@@ -27024,6 +27024,14 @@ export default window.AppActivity;
 const gameSafeCodes = new Set(["ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
 // Local bounded game diagnostics. Never stores RPC bodies, SDP, candidates or identifiers.
 const gameEvents = [];
+const GAME_STORAGE = 'vi3:game-diagnostics:v3';
+let gamePersistTimer = 0;
+let restoringGameEvents = false;
+const persistGameEvents = () => {
+  clearTimeout(gamePersistTimer); gamePersistTimer = 0;
+  try { localStorage.setItem(GAME_STORAGE, JSON.stringify({ savedAt: Date.now(), events: gameEvents, dropped: gameDropped })); } catch {}
+};
+window.addEventListener('pagehide', persistGameEvents);
 let gameDropped = 0;
 let gameRateAt = 0;
 let gameRateCount = 0;
@@ -27032,9 +27040,13 @@ export const recordGameDiagnostic = input => {
   if (!input || !gameStages.has(input.stage)) return;
   const at = Date.now();
   if (at - gameRateAt >= 1000) { gameRateAt = at; gameRateCount = 0; }
-  if (++gameRateCount > 30) { gameDropped++; return; }
-  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10', '20261210-room-lifecycle-12', '20261210-invite-idle-13', '20261214-stability-14'].includes(input.revision) ? input.revision : 'unknown',
+  if (!restoringGameEvents && ++gameRateCount > 30) { gameDropped++; return; }
+  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10', '20261210-room-lifecycle-12', '20261210-invite-idle-13', '20261214-stability-14', '20261214-stability-15'].includes(input.revision) ? input.revision : 'unknown',
     stage: input.stage,
+    recoveryGeneration: Math.min(10000, Math.max(0, Number(input.recoveryGeneration) || 0)),
+    channelOpenDurationMs: Math.min(86400000, Math.max(0, Number(input.channelOpenDurationMs) || 0)),
+    lastRemoteSignalAgeMs: Math.min(86400000, Math.max(0, Number(input.lastRemoteSignalAgeMs) || 0)),
+    iceRestartInFlight: input.iceRestartInFlight === true,
     matchStatus: ['pending','forfeit_pending','settling','settled','forfeited','aborted','disputed','refunded'].includes(input.matchStatus) ? input.matchStatus : '',
     economyStatus: ['locking','funded','paying','paid','refunding','refunded','not_required'].includes(input.economyStatus) ? input.economyStatus : '',
     remainingMs: Math.min(86400000, Math.max(0, Number(input.remainingMs) || 0)),
@@ -27052,14 +27064,45 @@ export const recordGameDiagnostic = input => {
     online: input.online === true,
     status: Number.isFinite(input.status) ? Math.max(0, Math.min(599, input.status)) : 0,
     durationMs: Number.isFinite(input.durationMs) ? Math.max(0, Math.min(3600000, Math.round(input.durationMs))) : 0 };
-  if (gameEvents.length >= 300) { gameEvents.shift(); gameDropped++; }
+  if (gameEvents.length >= 600) { gameEvents.shift(); gameDropped++; }
   gameEvents.push(row);
+  if (restoringGameEvents) return;
+  if (!gamePersistTimer) gamePersistTimer = setTimeout(persistGameEvents, 1500);
   // Existing console refresh is throttled by its subscriber.
   window.dispatchEvent(new CustomEvent('cloud-usage:updated'));
 };
+// Revalidate persisted fields through the same allowlist; never replay arbitrary JSON.
+try {
+  const raw = localStorage.getItem(GAME_STORAGE);
+  const stored = raw && raw.length < 1500000 ? JSON.parse(raw) : null;
+  if (stored && Date.now() - stored.savedAt < 86400000 && Array.isArray(stored.events)) {
+    restoringGameEvents = true;
+    for (const event of stored.events.slice(-600)) {
+      if (!Number.isFinite(event.at) || event.at > Date.now() || Date.now() - event.at > 86400000) continue;
+      const size = gameEvents.length;
+      recordGameDiagnostic(event);
+      if (gameEvents.length > size) gameEvents[gameEvents.length - 1].at = event.at;
+    }
+    gameDropped = Math.max(0, Math.min(1000000, Number(stored.dropped) || 0));
+  }
+} catch {} finally { restoringGameEvents = false; }
+export const clearGameDiagnostics = () => {
+  gameEvents.length = 0; gameDropped = 0; persistGameEvents();
+  window.dispatchEvent(new CustomEvent('cloud-usage:updated'));
+};
+const analyzeGameEvents = () => {
+  const findings = [];
+  const has = predicate => gameEvents.some(predicate);
+  if (has(e => e.code === 'ydb_resource_exhausted')) findings.push({ code: 'ydb_resource_exhausted', message: 'YDB отклоняла запросы. Проверить RU/s и нагрузку в момент ошибки; HTTP 429 сам по себе не определяет лимит.' });
+  if (has(e => e.label === 'ice failed')) findings.push({ code: 'ice_failed', message: 'Зафиксирован отказ ICE. Сопоставьте состояния обоих устройств; причина разрыва ещё не установлена.' });
+  if (has(e => ['data_clone_error','post_message_failed','bridge_missing'].includes(e.code))) findings.push({ code: 'bridge_failure', message: 'Есть отказ postMessage-моста до сетевого запроса.' });
+  if (has(e => e.revision === 'unknown')) findings.push({ code: 'revision_unknown', message: 'Есть события неизвестной ревизии: возможны старые файлы или неполное обновление.' });
+  if (!has(e => e.stage === 'network_status')) findings.push({ code: 'transport_not_observed', message: 'Нет событий WebRTC. Это пробел наблюдения, а не подтверждение отсутствия ошибки.' });
+  return findings;
+};
 export const getGameDiagnostics = () => ({
   schema: 'vi3-game-diagnostics-v2', hostObserved: gameEvents.some(row => row.stage === 'host_ready' || row.stage === 'host_rpc'), networkObserved: gameEvents.some(row => row.stage === 'network_status'), scope: 'game_network_bridge_only',
-  retention: 'current_page_memory_only', capacity: 300, dropped: gameDropped,
+  retention: 'local_device_24h_bounded', capacity: 600, findings: analyzeGameEvents(), dropped: gameDropped,
   errors: gameEvents.filter(row => ['error','timeout'].includes(row.outcome)).length,
   events: gameEvents.map(row => ({ ...row }))
 });
@@ -27802,8 +27845,7 @@ export const copyCloudUsageReport = async () => {
 };
 
 export const resetCloudUsage = () => {
-  gameEvents.length = 0;
-  gameDropped = 0;
+  clearGameDiagnostics();
   state = empty();
   maxInFlight = inFlight;
   saveState();
