@@ -13,7 +13,14 @@ const META_DIR = path.resolve(argv['out-dir'] || path.join(ROOT, '.meta'));
 const FUNCTIONS_META_DIR = path.join(META_DIR, 'functions');
 const CLOUD_FUNCTIONS_DIR = path.join(ROOT, 'cloud-functions');
 const MODE = String(argv.mode || 'both').toLowerCase();
-const CLOUD_FUNCTIONS = Object.freeze(['vi3-signaling', 'vi3na1bita-backup-proxy', 'vi3-webpush', 'vi3-loyalty-reminder']);
+const CLOUD_FUNCTIONS = Object.freeze(
+  fs.existsSync(CLOUD_FUNCTIONS_DIR)
+    ? fs.readdirSync(CLOUD_FUNCTIONS_DIR, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && entry.name !== 'node_modules' && !entry.name.startsWith('.'))
+      .map(entry => entry.name)
+      .sort()
+    : []
+);
 if (!fs.existsSync(META_DIR)) fs.mkdirSync(META_DIR, { recursive: true });
 if (!fs.existsSync(FUNCTIONS_META_DIR)) fs.mkdirSync(FUNCTIONS_META_DIR, { recursive: true });
 const FULL_FILE = path.join(META_DIR, 'project-full.txt');
