@@ -2180,12 +2180,21 @@ async function actionSignalSend(event, body) {
   await kvPut({ pk: `signal:${roomId}:${toPeerId}:${seq}`, type: 'signal', owner: toPeerId, expiresAt, data: { seq, status: 'pending', deliveredAt: 0, deliveryAttempts: 0, roomId, fromPlayerId: playerId, fromPeerId, toPeerId, type, data: payloadData, createdAt: now(), expiresAt } });
   return { ok: true, seq };
 }
-async function actionSignalPoll(event, body) {
-  const { playerId } = await requirePlayer(event, body);
+async function readSignalRoom(event, body) {
+  const token = headerValue(event, 'x-vi3-session');
+  if (!token) throw new Error('social_session_required');
+  const claims = verifySocialSession(token);
+  const requestedId = sanitizeId(body.playerId || body.userId || '');
+  if (requestedId && requestedId !== claims.sub) throw new Error('player_identity_mismatch');
   const roomId = sanitizeId(body.roomId);
+  const rows = await kvGetBatch([`player:${claims.sub}`, ...(roomId ? [`room:${roomId}`] : [])]);
+  if (!rows.has(`player:${claims.sub}`)) throw new Error('player_not_registered');
+  return { playerId: claims.sub, roomId, roomRow: rows.get(`room:${roomId}`) || null };
+}
+async function actionSignalPoll(event, body) {
+  const { playerId, roomId, roomRow } = await readSignalRoom(event, body);
   const roomSecret = safe(body.roomSecret || body.secret || body.key || '');
   const peerId = sanitizeId(body.peerId, 140);
-  const roomRow = roomId ? await kvGet(`room:${roomId}`) : null;
   const room = payload(roomRow);
   if (!roomRow || room.roomSecretHash !== hash(roomSecret)) {
     return { ok: false, reason: 'room_not_found' };
@@ -2214,8 +2223,7 @@ async function actionSignalPoll(event, body) {
   return { ok: true, messages };
 }
 async function actionSignalAck(event, body) {
-  const { playerId } = await requirePlayer(event, body);
-  const roomId = sanitizeId(body.roomId);
+  const { playerId, roomId, roomRow } = await readSignalRoom(event, body);
   const roomSecret = safe(body.roomSecret || body.secret || body.key || '');
   const peerId = sanitizeId(body.peerId, 140);
   const seqs = [
@@ -2226,7 +2234,6 @@ async function actionSignalAck(event, body) {
         .slice(0, 200)
     )
   ];
-  const roomRow = roomId ? await kvGet(`room:${roomId}`) : null;
   const room = payload(roomRow);
   if (!roomRow || room.roomSecretHash !== hash(roomSecret)) {
     return { ok: false, reason: 'room_not_found' };
