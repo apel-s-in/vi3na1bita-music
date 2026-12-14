@@ -1798,7 +1798,7 @@ const cachedStatic = async (request, mirrored) => {
 self.addEventListener('install', e => e.waitUntil((async () => {
   const cache = await caches.open(CORE_CACHE);
   // 20261210-invite-idle-13: same cache namespace, refresh patched modules and fill only missing shell entries.
-  const gamePatchAssets = new Set(["./scripts/app/friends/friends-block.js", "./scripts/app/games/bridge-host.js", "./scripts/app/games/host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/social-session.js"].map(norm)); // 20261210-invite-idle-13
+  const gamePatchAssets = new Set(["./scripts/app/games/bridge-host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/social-session.js"].map(norm)); // 20261214-stability-14
   const assets = [];
   for (const asset of new Set(STATIC_ASSETS)) {
     if (gamePatchAssets.has(norm(asset)) || !(await cache.match(new Request(norm(asset))))) assets.push(asset);
@@ -11924,7 +11924,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     signalingQueue = run.catch(() => null);
     return run.finally(() => { queueDepth--; });
   };
-  try { recordGameDiagnostic({ revision: '20261210-invite-idle-13', stage: 'host_ready', outcome: 'ok' }); } catch {}
+  try { recordGameDiagnostic({ revision: '20261214-stability-14', stage: 'host_ready', outcome: 'ok' }); } catch {}
   const capabilities = Object.freeze({ tower: crypto.randomUUID(), war_hearts: crypto.randomUUID() });
   const capabilityScopes = new Map([
     [capabilities.tower, 'tower'],
@@ -12030,7 +12030,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     const startedAt = Date.now();
     const traceRpc = (outcome, status, code = '') => {
       try {
-        recordGameDiagnostic({ revision: '20261210-invite-idle-13', stage: 'host_rpc',
+        recordGameDiagnostic({ revision: '20261214-stability-14', stage: 'host_rpc',
           action, outcome, status, code, queueDepth, retryInMs: Math.max(0, gameRetryAt - Date.now()), durationMs: Date.now() - startedAt });
       } catch {} // observability must never reject a game request
     };
@@ -12057,7 +12057,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       }
 
       if (result?.match) {
-        recordGameDiagnostic({ revision: '20261210-invite-idle-13', stage: 'lifecycle', action, outcome: 'ok',
+        recordGameDiagnostic({ revision: '20261214-stability-14', stage: 'lifecycle', action, outcome: 'ok',
           matchStatus: result.match.status, economyStatus: result.match.economy?.status,
           remainingMs: Math.max(0, Number(result.match.preparationDeadlineAt || 0) - Date.now()) });
       }
@@ -12070,12 +12070,13 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       });
     } catch (error) {
       if (Number(error?.status) === 429) gameRetryAt = Math.max(gameRetryAt, Number(error?.retryAt) || Date.now() + 5000);
-      traceRpc('error', Number(error?.status || 500), safe(error?.message));
+      traceRpc('error', Number(error?.status || 500), safe(error?.code || error?.message));
       send('GC_SIGNALING_RESPONSE', {
         requestId,
         ok: false,
         status: Number(error?.status || 500),
         retryAt: gameRetryAt,
+        errorCode: safe(error?.code),
         error: safe(error?.message || 'game_rpc_failed')
       });
     } finally {
@@ -12134,7 +12135,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     if (d.type === 'GC_SAVE_DATA') {
       const requestId = safe(d.payload?.requestId).slice(0, 80);
       const traceSave = (ok, status) => {
-        try { recordGameDiagnostic({ revision: '20261210-invite-idle-13', stage: 'host_save', action: 'game_save', outcome: ok ? 'ok' : 'error', status }); } catch {}
+        try { recordGameDiagnostic({ revision: '20261214-stability-14', stage: 'host_save', action: 'game_save', outcome: ok ? 'ok' : 'error', status }); } catch {}
         if (requestId) send('GC_SAVE_RESPONSE', { requestId, ok, status });
       };
       try {
@@ -19472,7 +19473,7 @@ if(D.readyState==='loading')D.addEventListener('DOMContentLoaded',init);else ini
 
 //=================================================
 // FILE: /scripts/core/cloud-usage-meter.js
-const gameSafeCodes = new Set(["ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
+const gameSafeCodes = new Set(["ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
 // Local bounded game diagnostics. Never stores RPC bodies, SDP, candidates or identifiers.
 const gameEvents = [];
 let gameDropped = 0;
@@ -19484,7 +19485,7 @@ export const recordGameDiagnostic = input => {
   const at = Date.now();
   if (at - gameRateAt >= 1000) { gameRateAt = at; gameRateCount = 0; }
   if (++gameRateCount > 30) { gameDropped++; return; }
-  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10', '20261210-room-lifecycle-12', '20261210-invite-idle-13'].includes(input.revision) ? input.revision : 'unknown',
+  const row = { at, source: input.stage.startsWith('host_') ? 'game_host' : 'game_network', revision: ['20261208-diagnostics-8', '20261208-diagnostics-9', '20261208-recovery-10', '20261210-room-lifecycle-12', '20261210-invite-idle-13', '20261214-stability-14'].includes(input.revision) ? input.revision : 'unknown',
     stage: input.stage,
     matchStatus: ['pending','forfeit_pending','settling','settled','forfeited','aborted','disputed','refunded'].includes(input.matchStatus) ? input.matchStatus : '',
     economyStatus: ['locking','funded','paying','paid','refunding','refunded','not_required'].includes(input.economyStatus) ? input.economyStatus : '',
@@ -19496,6 +19497,8 @@ export const recordGameDiagnostic = input => {
     code: gameSafeCodes.has(input.code) ? input.code : ['data_clone_error','post_message_failed','rpc_rejected','rpc_timeout','bridge_missing'].includes(input.code) ? input.code : '',
     label: ["waiting", "connecting", "transport connected", "online", "closed", "reconnecting", "ice failed", "send offer", "offer sent", "offer received", "send answer", "answer sent", "answer received", "send ice", "ice sent", "ice received", "ice retry", "signal retry", "signal wait", "signaling degraded", "presence degraded", "lan waiting", "lan connecting", "ice gathering slow"].includes(input.label) ? input.label : 'other',
     role: ['host','guest'].includes(input.role) ? input.role : '',
+    signalingState: ['stable','have-local-offer','have-remote-offer','have-local-pranswer','have-remote-pranswer','closed'].includes(input.signalingState) ? input.signalingState : '',
+    iceState: ['new','checking','connected','completed','disconnected','failed','closed'].includes(input.iceState) ? input.iceState : '',
     peerState: ['new','connecting','connected','disconnected','failed','closed'].includes(input.peerState) ? input.peerState : '',
     channelState: ['connecting','open','closing','closed'].includes(input.channelState) ? input.channelState : '',
     online: input.online === true,
@@ -19650,6 +19653,9 @@ window.addEventListener('pagehide', () => {
 }, { once: true });
 
 const normalizeServerUsage = raw => ({
+  queryDurationMs: number(raw?.queryDurationMs),
+  maxQueryDurationMs: number(raw?.maxQueryDurationMs),
+  failureSource: ['ydb_resource_exhausted','ydb_query_error'].includes(raw?.failureSource) ? raw.failureSource : '',
   queryCount: Math.floor(number(raw?.queryCount)),
   casAttempts: Math.floor(number(raw?.casAttempts)),
   casConflicts: Math.floor(number(raw?.casConflicts)),
@@ -20840,6 +20846,7 @@ export const requestSocialAction = (action, data = {}, { retryAuth = true } = {}
       if (!response.ok || result.ok === false) {
         const error = new Error(result.error || result.reason || `http_${response.status}`);
         error.status = response.status;
+        error.code = ['ydb_resource_exhausted','ydb_query_error','server_rate_limited'].includes(result.errorCode) ? result.errorCode : '';
         error.action = cleanAction;
         error.retryAt = serverBackoffUntil;
         throw error;
