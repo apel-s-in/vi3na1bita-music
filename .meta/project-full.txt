@@ -20223,6 +20223,15 @@ export const buildCloudUsageReport = async () => {
   const backupScheduler = window.BackupSyncEngine?.getSchedulerState?.() || null;
   return {
     schema: 'vi3-cloud-usage-report-v3',
+    rpcEfficiency: {
+      measurement: 'YDB query calls; not consumed RU or billing',
+      rows: snapshot.rows.map(row => ({
+        action: row.action,
+        calls: row.calls,
+        queryCount: row.queryCount,
+        queriesPerCall: row.calls > 0 ? Math.round(100 * row.queryCount / row.calls) / 100 : 0
+      })).sort((a, b) => b.queryCount - a.queryCount)
+    },
     privacy: {
       requestBodiesIncluded: false,
       responseBodiesIncluded: false,
