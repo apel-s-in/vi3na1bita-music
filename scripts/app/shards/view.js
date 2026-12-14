@@ -50,7 +50,7 @@ const renderHistory = wallet => {
     const item = catalog.get(entry.matchId);
     const positive = ['grant', 'achievement_grant', 'loyalty_grant', 'avatar_refund'].includes(entry.kind);
     const delta = entry.delta ?? (positive ? entry.amount : entry.kind === 'avatar_purchase' ? -entry.amount : null);
-    const amount = delta == null ? `${money(entry.amount)} ♦ · ${entry.kind === 'payout' ? 'расчёт' : 'резерв'}` : `${delta > 0 ? '+' : ''}${money(delta)} ♦`;
+    const amount = ['stake','refund'].includes(entry.kind) ? `${money(entry.amount)} ♦ · ${entry.kind === 'stake' ? 'резерв' : 'освобождено'}` : delta == null ? `${money(entry.amount)} ♦ · ${entry.kind === 'payout' ? 'расчёт' : 'резерв'}` : `${delta > 0 ? '+' : ''}${money(delta)} ♦`;
     return `<li class="shards-history-row"><div><b>${esc(labels[entry.kind] || 'Операция кошелька')}${item ? ` · ${esc(item.title)}` : ''}</b>
       <small><time datetime="${new Date(Number(entry.at) || 0).toISOString()}">${esc(date(entry.at))}</time></small>
       <small class="shards-operation-id">${esc(entry.id)}</small></div><strong>${esc(amount)}</strong></li>`;
