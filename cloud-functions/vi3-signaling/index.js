@@ -6167,19 +6167,23 @@ function rankedRpsError(message, status = 409) {
   error.httpStatus = status;
   return error;
 }
-async function requireRankedMatchPlayer(event, body) {
-  const { playerId } = await requirePlayer(event, body);
+async function requireRankedMatchPlayer(event, body, { checkExpiry = true } = {}) {
+  const token = headerValue(event, 'x-vi3-session');
+  if (!token) throw new Error('social_session_required');
+  const claims = verifySocialSession(token);
+  const requestedId = sanitizeId(body.playerId || body.userId || '');
+  if (requestedId && requestedId !== claims.sub) throw new Error('player_identity_mismatch');
+  const playerId = claims.sub;
   const matchId = sanitizeId(body.matchId, 120);
-  if (!matchId) {
-    throw new Error('ranked_match_required');
-  }
-  const row = await kvGet(rankedMatchKey(matchId));
+  if (!matchId) throw new Error('ranked_match_required');
+  // Fresh point reads in one query; no auth, wallet or match cache.
+  const rows = await kvGetBatch([`player:${playerId}`, rankedMatchKey(matchId)]);
+  if (!rows.has(`player:${playerId}`)) throw new Error('player_not_registered');
+  const row = rows.get(rankedMatchKey(matchId));
   if (!row) throw new Error('ranked_match_not_found');
   const match = payload(row);
-  if (!match.participants?.includes(playerId)) {
-    throw new Error('ranked_match_forbidden');
-  }
-  if (roomLifecycle.preparationExpired(match, now()) && !isRankedTerminal(match.status)) {
+  if (!match.participants?.includes(playerId)) throw new Error('ranked_match_forbidden');
+  if (checkExpiry && roomLifecycle.preparationExpired(match, now()) && !isRankedTerminal(match.status)) {
     const checked = await expireRankedPreparation(matchId);
     if (isRankedTerminal(checked.status)) throw rankedRpsError('ranked_preparation_expired', 410);
   }
@@ -7160,14 +7164,7 @@ async function actionRankedMatchCleanup(event, body) {
 }
 
 async function actionRankedMatchStatus(event, body) {
-  const { playerId } = await requirePlayer(event, body);
-  const matchId = sanitizeId(body.matchId, 120);
-  const row = matchId ? await kvGet(rankedMatchKey(matchId)) : null;
-  const match = payload(row);
-  if (!row) throw new Error('ranked_match_not_found');
-  if (!match.participants?.includes(playerId)) {
-    throw new Error('ranked_match_forbidden');
-  }
+  const { playerId, matchId, match } = await requireRankedMatchPlayer(event, body, { checkExpiry: false });
   if (isRankedTerminal(match.status) || match.status === 'settling') {
     return { ok: true, match: publicRankedMatch(match, playerId), settlementPending: !['paid','refunded','not_required'].includes(match.economy?.status) };
   }
