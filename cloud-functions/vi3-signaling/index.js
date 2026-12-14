@@ -1991,7 +1991,7 @@ async function releaseAccountGame(playerId, roomId) {
 }
 async function assertAccountGame(playerId, roomId, instanceId) {
   const row = await kvGet(`activeGame:${playerId}`);
-  if (!row) return; // legacy rooms upgrade on next creation/join
+  if (!row) throw rankedRpsError('account_game_slot_required');
   const active = payload(row);
   if (active.roomId !== roomId || active.instanceId !== safe(instanceId)) throw rankedRpsError('account_game_owned_elsewhere');
 }
@@ -2025,6 +2025,24 @@ async function actionGameInviteDecline(event, body) {
   const {data} = await getRoomJoinToken(safe(body.joinToken));
   if (!data.roomId || data.invitedPlayerId !== playerId) throw new Error('room_invite_forbidden');
   return endWaitingInvite(data.roomId, now() >= num(data.expiresAt) ? 'expired' : 'declined', playerId);
+}
+async function actionGameLegacyPurge(event, body) {
+  const secret=safe(process.env.GAME_MAINTENANCE_SECRET);
+  if(!secret || hash(headerValue(event,'x-game-maintenance-secret'))!==hash(secret)) throw new Error('maintenance_forbidden');
+  // Explicit bounded cleanup. Never delete funded/settlement data.
+  let closed=0, protectedMatches=0, indexed=0;
+  const rows=await kvPrefix('room:',200);
+  for(const row of rows){
+    const room=payload(row);
+    if(!room.roomId || room.status==='closed')continue;
+    const slot=payload(await kvGet(`activeGame:${room.hostPlayerId}`));
+    if(slot.roomId===room.roomId){indexed++;continue;}
+    if(room.rankedMatchId){protectedMatches++;continue;}
+    if(body.confirm===true){
+      if(await kvCompareAndPut({row,type:'room',owner:room.hostPlayerId,expiresAt:now()+86400000,data:{...room,status:'closed',closedAt:now(),closeReason:'legacy_removed'}}))closed++;
+    } else closed++;
+  }
+  return {ok:true,dryRun:body.confirm!==true,eligibleOrClosed:closed,protectedMatches,indexed,scanned:rows.length,mayHaveMore:rows.length===200};
 }
 async function actionGameInviteSweep(event, body) {
   const secret = safe(process.env.GAME_MAINTENANCE_SECRET);
@@ -2564,9 +2582,9 @@ async function actionPushSend(event, body) {
   }
   const createdAt = now();
   const expiresAt = kind === 'GAME_INVITE' ? Math.min(gameInviteExpiresAt || createdAt + 300000, createdAt + 300000) : createdAt + 7 * 24 * 60 * 60 * 1000;
-  await kvPut({ pk: `push:${toFriendId}:${createdAt.toString().padStart(13, '0')}_${pushId}`, type: 'push', owner: toFriendId, expiresAt, data: { pushId, fromFriendId: playerId, kind, gameId, roomId:gameRoomId, joinToken, text, createdAt, expiresAt } });
   const profile = payload(await kvGet(`profile:${playerId}`));
   const fromName = safe(profile.displayName || body.displayName || 'Друг').slice(0, 80);
+  await kvPut({ pk: `push:${toFriendId}:${createdAt.toString().padStart(13, '0')}_${pushId}`, type: 'push', owner: toFriendId, expiresAt, data: { pushId, fromName, fromFriendId: playerId, kind, gameId, roomId:gameRoomId, joinToken, text, createdAt, expiresAt } });
   const isGameInvite = kind === 'GAME_INVITE';
   const webPush = await sendSystemWebPush({
     toPlayerId: toFriendId,
@@ -7721,6 +7739,7 @@ const ACTIONS = {
   game_resume: actionGameResume,
   game_invite_decline: actionGameInviteDecline,
   game_invite_sweep: actionGameInviteSweep,
+  game_legacy_purge: actionGameLegacyPurge,
   room_create: actionRoomCreate,
   room_join: actionRoomJoin,
   room_join_token_create: actionRoomJoinTokenCreate,
