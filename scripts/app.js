@@ -170,7 +170,7 @@
     if (!('serviceWorker' in navigator)) return;
     const openFromUrl = async raw => {
       try {
-        if (new URL(raw || W.location.href,W.location.href).searchParams.has('gameInvite')) {
+        if (['gameInvite','privateInvite'].some(k=>new URL(raw || W.location.href,W.location.href).searchParams.has(k))) {
           const entry=await earlyInvites;
           if(entry?.openMusicGameInvite(raw)) return;
         }
@@ -285,12 +285,12 @@
             W.history.replaceState(null, '', cleanUrl);
             await W.AlbumsManager?.loadAlbum?.(W.APP_CONFIG?.SPECIAL_PROFILE_KEY || '__profile__');
           } catch {}
-        } else if ((hasGame || hasFriends) && !prms.has('gameInvite')) {
+        } else if ((hasGame || hasFriends) && !prms.has('gameInvite') && !prms.has('privateInvite')) {
           try {
             await W.AlbumsManager?.loadAlbum?.(hasGame ? W.APP_CONFIG?.SPECIAL_GAMES_KEY || W.SPECIAL_GAMES_KEY || '__games__' : W.APP_CONFIG?.SPECIAL_FRIENDS_KEY || W.SPECIAL_FRIENDS_KEY || '__friends__');
           } catch {}
         }
-        if (!prms.has('gameInvite') && !new URLSearchParams(W.location.search).has('join')) await rP().catch(() => {});
+        if (!prms.has('gameInvite') && !prms.has('privateInvite') && !new URLSearchParams(W.location.search).has('join')) await rP().catch(() => {});
         W.__appReady = true;
         W.dispatchEvent(new CustomEvent('app:ready'));
       } catch (e) {

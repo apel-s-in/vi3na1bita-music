@@ -2,7 +2,7 @@ import { recordGameDiagnostic } from '../../core/cloud-usage-meter.js';
 import { requestSocialAction } from '../../core/social-session.js';
 import { getConfirmedListeningStats } from '../../analytics/confirmed-listening-stats.js';
 import { getLoyaltyState } from '../../analytics/loyalty-state.js';
-import { getEmbeddedFriendsRpcMethod } from 'https://vi3na1bita.website.yandexcloud.net/Friends/embedded-rpc-contract.js?v=9.6.9';
+import { getEmbeddedFriendsRpcMethod } from 'https://vi3na1bita.website.yandexcloud.net/Friends/embedded-rpc-contract.js?v=9.6.9-private-invites-1';
 const W = window;
 const safe = v => String(v == null ? '' : v).trim();
 const n = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -33,6 +33,7 @@ const GAME_SIGNALING_SCOPES = Object.freeze({
     'room_join_token_redeem',
     'room_get',
     'room_close',
+    'game_invite_connect_v2',
     'room_set_mode',
     'ranked_match_prepare',
     'ranked_stake_prepare',
@@ -222,6 +223,8 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
         result = module.getFriendsWebPushEnabled();
       } else if (method === 'enableEmbeddedWebPush') {
         result = await module.enableFriendsWebPush();
+      } else if (method === 'createPrivateGameInvite') { result=await module.createPrivateGameInvite(args[0]||{});
+      } else if (method === 'openPrivateGameInvite') { result=await module.openPrivateGameInvite(args[0]||{});
       } else if (method === 'setEmbeddedFriendsActive') {
         result = await module.setFriendsEmbeddedActive(args[0] || {});
       } else {

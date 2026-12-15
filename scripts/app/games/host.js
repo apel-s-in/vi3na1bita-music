@@ -2,7 +2,7 @@ import { createGameBridgeHost } from './bridge-host.js';
 const W = window;
 const esc = s => W.Utils?.escapeHtml?.(String(s || '')) || String(s || '');
 const fallbackConfig = { status: 'off', enterEnabled: false, title: 'Зал Витрины', eyebrow: 'Game Center', message: 'Раздел временно недоступен.', disabledReason: 'Вход закрыт.', buttonText: 'Войти', roomUrl: './Games/index.html', revision: 'fallback', bridgeVersion: 1 };
-const GAME_URL_PARAMS = Object.freeze(['gcGame', 'game', 'inviteFriend', 'join', 'room', 'key', 'secret']);
+const GAME_URL_PARAMS = Object.freeze(['gcGame', 'game', 'inviteFriend', 'privateInvite', 'inviteRole', 'join', 'room', 'key', 'secret']);
 const clearGameUrlParams = ({ replace = true } = {}) => {
   const url = new URL(W.location.href);
   let changed = false;
@@ -29,14 +29,18 @@ const getInviteParams = () => {
   const gcGame = params.get('gcGame') || params.get('game') || '';
   const joinToken = params.get('join') || '';
   const inviteFriend = params.get('inviteFriend') || '';
-  return { hasInvite: gcGame === 'war_hearts' && !!joinToken, isSendingInvite: gcGame === 'war_hearts' && !!inviteFriend, gcGame, joinToken, inviteFriend };
+  const privateInvite = params.get('privateInvite') || '';
+  const inviteRole = params.get('inviteRole') || '';
+  return { hasPrivateInvite: gcGame === 'war_hearts' && !!privateInvite, privateInvite, inviteRole, hasInvite: gcGame === 'war_hearts' && !!joinToken, isSendingInvite: gcGame === 'war_hearts' && !!inviteFriend, gcGame, joinToken, inviteFriend };
 };
 const makeRoomUrl = cfg => {
   const url = new URL(String(cfg.roomUrl || './Games/index.html'), W.location.href);
   const invite = getInviteParams();
   url.searchParams.set('bridge', '1');
   url.searchParams.set('rev', cfg.revision || 'dev');
-  if (invite.hasInvite) {
+  if (invite.hasPrivateInvite) {
+    url.searchParams.set('gcGame',invite.gcGame);url.searchParams.set('privateInvite',invite.privateInvite);url.searchParams.set('inviteRole',invite.inviteRole);
+  } else if (invite.hasInvite) {
     url.searchParams.set('gcGame', invite.gcGame);
     url.searchParams.set('join', invite.joinToken);
   } else if (invite.isSendingInvite) {
@@ -46,10 +50,10 @@ const makeRoomUrl = cfg => {
   return url.toString();
 };
 const render = ({ cfg, mounted = false } = {}) => {
-  const canEnter = cfg.status === 'on' && cfg.enterEnabled;
+  const canEnter = (cfg.status === 'on' && cfg.enterEnabled) || getInviteParams().hasPrivateInvite || getInviteParams().hasInvite;
   const invite = getInviteParams();
-  const buttonText = invite.hasInvite ? 'Принять приглашение' : invite.isSendingInvite ? 'Запустить и пригласить' : esc(cfg.buttonText);
-  const message = invite.hasInvite ? 'Вас пригласили в сетевую игру. Можно войти как гость или авторизоваться, чтобы позже сохранять прогресс.' : invite.isSendingInvite ? 'Запустите игру, чтобы отправить вызов.' : esc(cfg.message);
+  const buttonText = invite.hasPrivateInvite ? (invite.inviteRole==='host'?'Начать игру':'Подключиться к игре') : invite.hasInvite ? 'Принять приглашение' : invite.isSendingInvite ? 'Запустить и пригласить' : esc(cfg.buttonText);
+  const message = invite.hasPrivateInvite ? (invite.inviteRole==='host'?'Друг подтвердил приглашение. Начните игру.':'Отправитель подтвердил игру. Подключайтесь.') : invite.hasInvite ? 'Вас пригласили в сетевую игру. Можно войти как гость или авторизоваться, чтобы позже сохранять прогресс.' : invite.isSendingInvite ? 'Запустите игру, чтобы отправить вызов.' : esc(cfg.message);
   return `<section class="gc-host" data-gc-status="${esc(cfg.status)}">
       <div class="gc-panel">
         <div class="gc-panel-kicker">${esc(cfg.eyebrow)}</div>
@@ -57,7 +61,7 @@ const render = ({ cfg, mounted = false } = {}) => {
         <div class="gc-panel-text">${message}</div>
         ${!canEnter ? `<div class="gc-panel-note">${esc(cfg.disabledReason)}</div>` : ''}
         <button class="gc-enter-btn" type="button" data-gc-enter ${canEnter ? '' : 'disabled'}>${mounted ? 'Комната открыта' : buttonText}</button>
-        ${invite.hasInvite && !mounted ? `<button class="gc-enter-btn" type="button" data-gc-decline style="background:transparent; border:1px solid rgba(255,49,89,0.4); color:#ff3159; box-shadow:none; margin-top:8px;">Отклонить</button>` : ''}
+        ${(invite.hasInvite||invite.hasPrivateInvite) && !mounted ? `<button class="gc-enter-btn" type="button" data-gc-decline style="background:transparent; border:1px solid rgba(255,49,89,0.4); color:#ff3159; box-shadow:none; margin-top:8px;">Отклонить</button>` : ''}
         <div class="gc-devline">rev: ${esc(cfg.revision)} · bridge v${Number(cfg.bridgeVersion || 1)}</div>
       </div>
       <div class="gc-frame-wrap" id="gc-frame-wrap" hidden></div>
@@ -96,14 +100,14 @@ export const renderGameCenterHost = async ({ container } = {}) => {
     frameWrap.innerHTML = `
         <div class="gc-launch-cover">
           <div class="gc-launch-logo">💔</div>
-          <b>${invite.hasInvite ? 'Подключаемся к вызову' : invite.isSendingInvite ? 'Готовим приглашение' : 'Открываем Зал Витрины'}</b>
+          <b>${invite.hasPrivateInvite ? 'Открываем приватное приглашение' : invite.hasInvite ? 'Подключаемся к вызову' : invite.isSendingInvite ? 'Готовим приглашение' : 'Открываем Зал Витрины'}</b>
           <span>Соединение будет настроено автоматически...</span>
         </div>
         <iframe class="gc-frame" title="Game Center" src="${esc(makeRoomUrl(cfg))}" sandbox="allow-scripts allow-forms allow-popups" allow="fullscreen" allowfullscreen referrerpolicy="no-referrer"></iframe>
       `;
     const iframe = frameWrap.querySelector('iframe');
     // Сразу стираем параметр из родительского URL, чтобы при обновлении страницы (F5) не отправить дубль-вызов
-    if (invite.hasInvite || invite.isSendingInvite) {
+    if (invite.hasInvite || invite.isSendingInvite || invite.hasPrivateInvite) {
       clearGameUrlParams();
     }
     iframe?.addEventListener(
@@ -133,7 +137,7 @@ export const renderGameCenterHost = async ({ container } = {}) => {
           host?.classList.remove('is-mounted');
           if (panel) panel.hidden = false;
           btn.disabled = false;
-          btn.textContent = getInviteParams().hasInvite ? 'Принять приглашение' : esc(cfg.buttonText);
+          btn.textContent = getInviteParams().hasPrivateInvite ? (getInviteParams().inviteRole==='host'?'Начать игру':'Подключиться к игре') : getInviteParams().hasInvite ? 'Принять приглашение' : esc(cfg.buttonText);
           // Если хост был перенесен в body при сворачивании, удаляем его
           if (host && host.parentElement === document.body) {
             host.remove();
@@ -157,7 +161,7 @@ export const renderGameCenterHost = async ({ container } = {}) => {
   W.addEventListener('games:join-request', W.__gcJoinRequestHandler);
   btn?.addEventListener('click', mountGameCenter);
   const invite = getInviteParams();
-  if (invite.hasInvite || invite.isSendingInvite) {
+  if (invite.hasInvite || invite.isSendingInvite || invite.hasPrivateInvite) {
     setTimeout(mountGameCenter, 80);
   }
   return true;

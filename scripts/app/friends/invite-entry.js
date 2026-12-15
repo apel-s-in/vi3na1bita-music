@@ -3,13 +3,9 @@ let pendingId='', busy=false, completed=new Set();
 const valid=id=>/^[A-Za-z0-9_-]{1,120}$/.test(id);
 export const openMusicGameInvite = raw => {
   try {
-    const url=new URL(raw || location.href,location.href);
-    if(url.origin!==location.origin) return false;
-    const id=url.searchParams.get('gameInvite') || '';
-    if(!valid(id)) return false;
-    if(pendingId!==id) traceFriends('push_click',{source:'music',outcome:'received'});
-    pendingId=id;
-    void run(); return true;
+    const url=new URL(raw || location.href,location.href);if(url.origin!==location.origin)return false;
+    const id=url.searchParams.get('gameInvite')||url.searchParams.get('privateInvite')||'';if(!valid(id))return false;
+    if(pendingId!==id)traceFriends('push_click',{source:'music',outcome:'received'});pendingId=id;void run();return true;
   } catch {return false;}
 };
 const run=async()=>{
@@ -20,7 +16,7 @@ const run=async()=>{
   try {
     traceFriends('invite_ready',{outcome:'auth_ready'});
     const module=await import('./friends-block.js');
-    if(await module.recoverMusicGameInvite(id)) completed.add(id);
+    if(await module.recoverPrivateGameInvite(id)) completed.add(id);
   } catch {traceFriends('invite_ready',{outcome:'error'});}
   finally {busy=false; if(pendingId!==id) void run();}
 };
