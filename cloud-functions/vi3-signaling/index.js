@@ -2071,6 +2071,7 @@ async function actionGameResetWaiting(event, body) {
       data:{...room,status:'closed',closedAt:now(),updatedAt:now(),closeReason:'user_reset_waiting'}})) throw rankedRpsError('room_close_conflict');
   }
   await Promise.all([...new Set([playerId,room.hostPlayerId,room.guestPlayerId,room.invitedPlayerId].filter(Boolean))].map(p=>releaseAccountGame(p,active.roomId)));
+  await retirePrivateRoom({...room,roomId:active.roomId});
   return {ok:true,cleared:true};
 }
 async function actionGameDraft(event, body) {
@@ -2239,6 +2240,19 @@ async function actionRoomGet(event, body) {
   }
   return { ok: true, room };
 }
+async function retirePrivateRoom(room) {
+  if(!room.privateInviteId)return;
+  const pk=`pi:${sanitizeId(room.privateInviteId,100)}`,row=await kvGet(pk),v=payload(row);
+  if(row&&v.roomId===room.roomId){
+    if(!['completed','cancelled','declined','expired'].includes(v.status)) {
+      if(!await kvCompareAndPut({row,type:'privateInvite',owner:v.from,expiresAt:now()+86400000,data:{...v,status:'completed',revision:(Number(v.revision)||0)+1,updatedAt:now()}}))throw rankedRpsError('private_invite_conflict');
+    }
+    for(const p of [v.from,v.to]) {
+      const index=await kvGet(`piIndex:${p}:${v.id}`);if(index)await kvDeleteIfPayload(index.pk,index.payload_json);
+      const slot=await kvGet(`piSlot:${p}`);if(slot&&payload(slot).inviteId===v.id)await kvDeleteIfPayload(slot.pk,slot.payload_json);
+    }
+  }
+}
 async function actionRoomClose(event, body) {
   const { playerId } = await requirePlayer(event, body);
   const roomId = sanitizeId(body.roomId);
@@ -2252,6 +2266,7 @@ async function actionRoomClose(event, body) {
   if (!isRoomParticipant(room, playerId)) {
     return { ok: false, reason: 'room_forbidden' };
   }
+  if(room.status==='closed') { await retirePrivateRoom(room); return {ok:true,closed:true,duplicate:true}; }
   await assertAccountGame(playerId,roomId,body.instanceId);
   if (!room.guestPlayerId && !room.rankedMatchId && room.invitedPlayerId) {
     return endWaitingInvite(roomId, now() >= num(room.inviteExpiresAt) ? 'expired' : 'cancelled', playerId);
@@ -2266,6 +2281,7 @@ async function actionRoomClose(event, body) {
   room.updatedAt = now();
   if (!await kvCompareAndPut({ row, type: 'room', owner: room.hostPlayerId || '', expiresAt: now() + 600000, data: room })) throw rankedRpsError('room_close_conflict');
   await Promise.all([releaseAccountGame(room.hostPlayerId,roomId),releaseAccountGame(room.guestPlayerId,roomId)]);
+  await retirePrivateRoom(room);
   return { ok: true, closed: true };
 }
 async function actionRoomSetMode(event, body) {
@@ -6269,7 +6285,19 @@ async function reconcileRankedEconomy(match) {
       escrow = await updateRankedEscrow(match.matchId, current => ({ ...current, status: 'refunded', refundedAt: current.refundedAt || now(), updatedAt: now() }));
     }
   }
-  return updateRankedMatchEconomy(match.matchId, publicRankedEscrow(escrow));
+  const finalMatch=await updateRankedMatchEconomy(match.matchId, publicRankedEscrow(escrow));
+  if(isRankedTerminal(finalMatch.status)&&['paid','refunded','not_required'].includes(finalMatch.economy?.status))await closeFinalizedRoom(finalMatch);
+  return finalMatch;
+}
+async function closeFinalizedRoom(match){
+  if(!isRankedTerminal(match.status)||!['paid','refunded','not_required'].includes(match.economy?.status))return;
+  const row=await kvGet(`room:${match.roomId}`),room=payload(row);
+  if(!row)return;
+  // Never close a room that has advanced to a different match.
+  if(room.rankedMatchId!==match.matchId)return;
+  if(room.status!=='closed'&&!await kvCompareAndPut({row,type:'room',owner:room.hostPlayerId,expiresAt:now()+600000,data:{...room,status:'closed',closedAt:now(),updatedAt:now(),closeReason:'match_finalized'}}))return;
+  for(const p of [...new Set([room.hostPlayerId,room.guestPlayerId,room.invitedPlayerId].filter(Boolean))])await releaseAccountGame(p,match.roomId);
+  await retirePrivateRoom(room);
 }
 async function actionRankedStakePrepare(event, body) {
   const { playerId, matchId, match } = await requireRankedMatchPlayer(event, body);
