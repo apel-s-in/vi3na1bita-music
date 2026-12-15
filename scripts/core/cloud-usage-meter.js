@@ -30,7 +30,7 @@ export const recordGameDiagnostic = input => {
     remainingMs: Math.min(86400000, Math.max(0, Number(input.remainingMs) || 0)),
     queueDepth: Math.min(1000, Math.max(0, Number(input.queueDepth) || 0)),
     retryInMs: Math.min(3600000, Math.max(0, Number(input.retryInMs) || 0)),
-    action: /^[a-z_]{1,64}$/.test(input.action || '') ? input.action : '',
+    action: /^[a-z][a-z0-9_]{0,63}$/.test(input.action || '') ? input.action : '',
     outcome: ['ok','error','timeout','start'].includes(input.outcome) ? input.outcome : '',
     code: gameSafeCodes.has(input.code) ? input.code : ['data_clone_error','post_message_failed','rpc_rejected','rpc_timeout','bridge_missing'].includes(input.code) ? input.code : '',
     label: ["waiting", "connecting", "transport connected", "online", "closed", "reconnecting", "ice failed", "send offer", "offer sent", "offer received", "send answer", "answer sent", "answer received", "send ice", "ice sent", "ice received", "ice retry", "signal retry", "signal wait", "signaling degraded", "presence degraded", "lan waiting", "lan connecting", "ice gathering slow"].includes(input.label) ? input.label : 'other',
