@@ -117,11 +117,11 @@ const updateGames = () => {
   replaceOne(gamesFile('common/friends-embed.js'), /Friends\/embedded-rpc-contract\.js\?v=[^"']+/g, `Friends/embedded-rpc-contract.js?v=${friendsBuild}`, 'Games embedded Friends RPC contract');
   replaceOne(gamesFile('common/friends-embed.js'), /const DEFAULT_BUILD = '[^']+';/g, `const DEFAULT_BUILD = '${friendsBuild}';`, 'Games default Friends build');
   replaceOne(gamesFile('src/app.js'), /common\/friends-embed\.js\?v=[^"']+/g, `common/friends-embed.js?v=${gamesBuild}`, 'Games Friends embed module');
-  replaceOne(gamesFile('src/app.js'), /build: '\d+\.\d+\.\d+',/g, `build: '${friendsBuild}',`, 'Games embedded Friends UI build');
+  replaceOne(gamesFile('src/app.js'), /build: '\d+\.\d+\.\d+(?:-[A-Za-z0-9._-]+)?',/g, `build: '${friendsBuild}',`, 'Games embedded Friends UI build');
 };
 const updateWarHearts = () => {
   replaceOne(warHeartsFile('src/app.js'), /\/Games\/common\/friends-embed\.js\?v=[^"']+/g, `/Games/common/friends-embed.js?v=${gamesBuild}`, 'War Hearts Friends embed module');
-  replaceOne(warHeartsFile('src/app.js'), /build: '\d+\.\d+\.\d+',/g, `build: '${friendsBuild}',`, 'War Hearts embedded Friends UI build');
+  replaceOne(warHeartsFile('src/app.js'), /build: '\d+\.\d+\.\d+(?:-[A-Za-z0-9._-]+)?',/g, `build: '${friendsBuild}',`, 'War Hearts embedded Friends UI build');
 };
 updateMusic();
 if (friendsRoot) {
