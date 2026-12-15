@@ -892,7 +892,7 @@ const observeMediaEntry = async entry => {
   const key = `${service}:${number(entry.startTime)}:${number(entry.duration)}:${number(entry.transferSize)}`;
   if (seenMediaEntries.has(key)) return;
   seenMediaEntries.add(key);
-  if (seenMediaEntries.size > 1024) seenMediaEntries.delete(seenMediaEntries.values().next().value);
+  if (seenMediaEntries.size > 1024) seenMediaEntries.delete(Array.from(seenMediaEntries)[0]);
   const transfer = number(entry.transferSize), encoded = number(entry.encodedBodySize);
   const cached = transfer === 0 && encoded > 0;
   recordCloudUsage({ service: service === 'object_storage' && media ? 'object_storage_media' : service,

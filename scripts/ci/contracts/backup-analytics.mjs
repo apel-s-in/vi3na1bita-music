@@ -64,7 +64,7 @@ export const validateBackupAnalytics = ({ contains, excludes, assertNoMatch, lis
   ].forEach(marker => contains(scheduler, marker));
 
   [
-    'STATS_SHARD_VERSION = 6',
+    'STATS_SHARD_VERSION = 7',
     'uniqueCoveredMs',
     'focusRuns',
     'focusBoundary',

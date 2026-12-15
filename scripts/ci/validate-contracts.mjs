@@ -112,7 +112,7 @@ const validateListening = () => {
   contains('scripts/analytics/temporal-buckets.js', 'splitTemporalInterval');
   contains('scripts/analytics/session-tracker.js', 'creditedSegments');
   assertNoMatch(['scripts/app/profile/model.js', 'scripts/app/profile/stats-view.js', 'scripts/app/profile/live-bindings.js', 'scripts/ui/statistics-modal.js'], /getCanonicalFullListenCount/g, 'Legacy local/server full-count selector удалён');
-  assert(/resolveListenSessionRow\(\s*playerId,\s*sessionId,\s*body\.deviceId\s*\)/.test(read(server)), 'Listening heartbeat использует direct per-device lookup');
+  assert(/resolveListenSessionRow\(\s*playerId,\s*sessionId,\s*body\.deviceId\s*(?:,\s*attempt\s*===\s*0\s*\?\s*(?:fenced\.)?listenActiveRows\s*:\s*null\s*)?\)/.test(read(server)), 'Listening heartbeat использует direct per-device lookup');
   const serverSource = read(server);
   const logicalFinalizeStart = serverSource.indexOf('async function finalizeLogicalListen(logicalRaw)');
   const logicalDuplicateCheck = serverSource.indexOf('if (oldReceipt.progressApplied === true)', logicalFinalizeStart);

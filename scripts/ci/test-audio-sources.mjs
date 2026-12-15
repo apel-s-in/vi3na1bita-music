@@ -13,6 +13,7 @@ const context = vm.createContext({ console, URL, Blob, Headers, Response, DOMExc
 context.window = { location: { hostname: 'example.org' }, dispatchEvent: event => (listeners.get(event.type) || []).forEach(fn => fn(event)), NetPolicy: { isNetworkAllowed: () => true }, Utils: { func: { memoAsyncOnce: (_key, fn) => fn() } } };
 const load = path => fs.readFileSync(path, 'utf8').replace(/^import .*;\n/gm, '').replace(/export default .*;?\s*$/gm, '').replace(/export /g, '');
 vm.runInContext(load('scripts/core/audio-source-policy.js'), context);
+vm.runInContext(load('scripts/offline/transfer-activity.js'), context);
 vm.runInContext(load('scripts/app/track-registry.js'), context);
 const run = expression => vm.runInContext(expression, context);
 const equal = (expression, expected) => { assert.deepEqual(JSON.parse(JSON.stringify(run(expression))), expected); count++; };
