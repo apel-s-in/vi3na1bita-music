@@ -1244,7 +1244,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .release/version.json scripts/core/config.js service-worker.js index.html scripts/app/friends/friends-block.js scripts/app/games/bridge-host.js
+          git add .release/version.json scripts/ci/sync-version.mjs scripts/core/config.js service-worker.js index.html scripts/app/friends/friends-block.js scripts/app/games/bridge-host.js
           if git diff --cached --quiet; then echo "Music repository already synchronized"; else git commit -m "Release: v$RELEASE_VERSION"; bash "$GITHUB_WORKSPACE/music/scripts/ci/push-release.sh" main; fi
 
 //=================================================
@@ -17754,11 +17754,11 @@ const updateGames = () => {
   replaceOne(gamesFile('common/friends-embed.js'), /Friends\/embedded-rpc-contract\.js\?v=[^"']+/g, `Friends/embedded-rpc-contract.js?v=${friendsBuild}`, 'Games embedded Friends RPC contract');
   replaceOne(gamesFile('common/friends-embed.js'), /const DEFAULT_BUILD = '[^']+';/g, `const DEFAULT_BUILD = '${friendsBuild}';`, 'Games default Friends build');
   replaceOne(gamesFile('src/app.js'), /common\/friends-embed\.js\?v=[^"']+/g, `common/friends-embed.js?v=${gamesBuild}`, 'Games Friends embed module');
-  replaceOne(gamesFile('src/app.js'), /build: '\d+\.\d+\.\d+',/g, `build: '${friendsBuild}',`, 'Games embedded Friends UI build');
+  replaceOne(gamesFile('src/app.js'), /build: '\d+\.\d+\.\d+(?:-[A-Za-z0-9._-]+)?',/g, `build: '${friendsBuild}',`, 'Games embedded Friends UI build');
 };
 const updateWarHearts = () => {
   replaceOne(warHeartsFile('src/app.js'), /\/Games\/common\/friends-embed\.js\?v=[^"']+/g, `/Games/common/friends-embed.js?v=${gamesBuild}`, 'War Hearts Friends embed module');
-  replaceOne(warHeartsFile('src/app.js'), /build: '\d+\.\d+\.\d+',/g, `build: '${friendsBuild}',`, 'War Hearts embedded Friends UI build');
+  replaceOne(warHeartsFile('src/app.js'), /build: '\d+\.\d+\.\d+(?:-[A-Za-z0-9._-]+)?',/g, `build: '${friendsBuild}',`, 'War Hearts embedded Friends UI build');
 };
 updateMusic();
 if (friendsRoot) {
