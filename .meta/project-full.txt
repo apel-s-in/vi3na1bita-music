@@ -20497,7 +20497,12 @@ export const buildCloudUsageReport = async () => {
   };
 };
 
-const reportFilename = () => `vi3-cloud-usage-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`;
+const reportDeviceLabel = () => {
+  const platform=window.Utils?.getPlatform?.()||{};const ua=safe(navigator.userAgent);
+  if(platform.isIOS||/iPhone|iPad|iPod/i.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1))return /iPad/i.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)?'iPad':'IPhone';
+  if(platform.isAndroid||/Android/i.test(ua))return 'Android';if(/Windows|Macintosh|Mac OS X|Linux/i.test(ua))return 'Desktop';return 'UnknownDevice';
+};
+const reportFilename = () => `${reportDeviceLabel()}-vi3-cloud-usage-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`;
 
 export const downloadCloudUsageReport = async () => {
   const report = await buildCloudUsageReport();
