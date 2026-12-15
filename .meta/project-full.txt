@@ -10696,13 +10696,13 @@ let inviteUi=null, inviteCursor='', inviteRevision='', invitePollTimer=0, invite
 const inviteChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('vi3-private-game-invites-v1'):null;
 const inviteTabId=(crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`).slice(0,80);
 const inviteLeaseKey='vi3:private-invite-coordinator:v1';
-const inviteIsLeader=()=>{try{const lease=JSON.parse(localStorage.getItem(inviteLeaseKey)||'null');if(lease?.tab!==inviteTabId&&lease?.until>Date.now())return false;localStorage.setItem(inviteLeaseKey,JSON.stringify({tab:inviteTabId,until:Date.now()+9000}));return true;}catch{return true;}};
+const inviteIsLeader=()=>{try{const lease=JSON.parse(localStorage.getItem(inviteLeaseKey)||'null');if(lease?.tab!==inviteTabId&&lease?.until>Date.now())return false;localStorage.setItem(inviteLeaseKey,JSON.stringify({tab:inviteTabId,until:Date.now()+40000}));return true;}catch{return true;}};
 const inviteBroadcast=(type,data={})=>inviteChannel?.postMessage({type,data,at:Date.now(),tab:inviteTabId});
 const showPrivateInvite=async inv=>{
  if(!inv?.id||!_core?.isReady?.())return false;
  const role=inv.role||(_core.identity?.friendId===inv.from?'sender':'recipient');
  if(!inviteUi){const {createInviteCenter}=await import('../../core/invite-center.js');inviteUi=createInviteCenter({core:_core,onChat:id=>openFriendsChat(id),onStart:result=>startPrivateInvite(result)});}
- inviteUi.show(inv,role);inviteBroadcast('show',{id:inv.id,role});return true;
+ inviteUi.show(inv,role);if(['pending','accepted','starting'].includes(inv.status)){inviteAwaitingResponse=true;clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,3500+Math.random()*1000);}inviteBroadcast('show',{id:inv.id,role});return true;
 };
 const startPrivateInvite=async result=>{
  const inv=result?.invite||result;if(!inv?.id)return false;
@@ -10711,22 +10711,24 @@ const startPrivateInvite=async result=>{
  W.history.pushState(null,'',url.href);await W.AlbumsManager?.loadAlbum?.(W.APP_CONFIG?.SPECIAL_GAMES_KEY||'__games__');return true;
 };
 const showPrivateInvitePush=async push=>{
- if(!push?.inviteId||shownGameInvites.has(push.inviteId))return;
+ if(!push?.inviteId)return;
  shownGameInvites.add(push.inviteId);if(shownGameInvites.size>200)shownGameInvites.delete(shownGameInvites.values().next().value);
  try{const result=await _core.getGameInvite(push.inviteId);if(result?.invite)await showPrivateInvite(result.invite);}
  catch{W.NotificationSystem?.warning?.('Приглашение уже недоступно. Откройте вкладку «Приглашения» в разделе «Друзья».');}
 };
+let inviteAwaitingResponse=false;
 const pollPrivateInvites=async()=>{
  if(invitePollBusy||D.hidden||!isFriendsRuntimeActive()||!_core?.isReady?.()){return;}if(!inviteIsLeader()){clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,15000);return;}
  invitePollBusy=true;const started=Date.now();
  try{
    const result=await _core.listGameInvites({cursor:'',revision:inviteRevision});invitePollFailures=0;
+   if(result.invites)inviteAwaitingResponse=result.invites.some(x=>['pending','accepted','starting'].includes(x.status)&&Date.now()-Number(x.updatedAt||x.createdAt)<120000);
    if(result.revision&&result.revision!==inviteRevision){inviteRevision=result.revision;inviteBroadcast('changed',{revision:inviteRevision});
     for(const inv of result.invites||[]){if(inviteSeen.get(inv.id)===inv.revision)continue;inviteSeen.set(inv.id,inv.revision);if((inv.role==='recipient'&&inv.status==='pending')||(inv.role==='sender'&&inv.status==='accepted')||inv.status==='ready'){await showPrivateInvite(inv);break;}}
    }
    traceFriends('invite_poll',{outcome:'ok',durationMs:Date.now()-started,source:'active_tab'});
  }catch(error){invitePollFailures++;traceFriends('invite_poll',{outcome:'error',durationMs:Date.now()-started,source:'active_tab'});}
- finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&isFriendsRuntimeActive())invitePollTimer=setTimeout(pollPrivateInvites,Math.min(60000,invitePollFailures?15000+invitePollFailures*5000:30000));}
+ finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&isFriendsRuntimeActive())invitePollTimer=setTimeout(pollPrivateInvites,Math.min(60000,invitePollFailures?15000+invitePollFailures*5000:inviteAwaitingResponse?3500+Math.random()*1000:30000+Math.random()*3000));}
 };
 const stopPrivateInvitePolling=()=>{clearTimeout(invitePollTimer);invitePollTimer=0;};
 inviteChannel?.addEventListener('message',event=>{const m=event.data;if(!m||m.tab===inviteTabId)return;if(m.type==='show'){if(inviteUi)inviteUi.close();return;} if(m.type==='changed'&&isFriendsRuntimeActive())_ui?.refresh?.();});
@@ -12471,6 +12473,7 @@ export default normalizeGameCenterSwitch(GAME_CENTER_SWITCH);
 
 //=================================================
 // FILE: /scripts/app/games/host.js
+import { requestSocialAction } from '../../core/social-session.js';
 import { createGameBridgeHost } from './bridge-host.js';
 const W = window;
 const esc = s => W.Utils?.escapeHtml?.(String(s || '')) || String(s || '');
@@ -12534,7 +12537,7 @@ const render = ({ cfg, mounted = false } = {}) => {
         <div class="gc-panel-text">${message}</div>
         ${!canEnter ? `<div class="gc-panel-note">${esc(cfg.disabledReason)}</div>` : ''}
         <button class="gc-enter-btn" type="button" data-gc-enter ${canEnter ? '' : 'disabled'}>${mounted ? 'Комната открыта' : buttonText}</button>
-        ${(invite.hasInvite||invite.hasPrivateInvite) && !mounted ? `<button class="gc-enter-btn" type="button" data-gc-decline style="background:transparent; border:1px solid rgba(255,49,89,0.4); color:#ff3159; box-shadow:none; margin-top:8px;">Отклонить</button>` : ''}
+        ${(invite.hasInvite||invite.hasPrivateInvite) && !mounted ? `<button class="gc-enter-btn" type="button" data-gc-decline style="background:transparent; border:1px solid rgba(255,49,89,0.4); color:#ff3159; box-shadow:none; margin-top:8px;">Убрать приглашение</button>` : ''}
         <div class="gc-devline">rev: ${esc(cfg.revision)} · bridge v${Number(cfg.bridgeVersion || 1)}</div>
       </div>
       <div class="gc-frame-wrap" id="gc-frame-wrap" hidden></div>
@@ -12543,6 +12546,12 @@ const render = ({ cfg, mounted = false } = {}) => {
 export const renderGameCenterHost = async ({ container } = {}) => {
   if (!container) return false;
   const cfg = await loadConfig();
+  const launch=getInviteParams();
+  if(launch.hasPrivateInvite){
+    try{const r=await requestSocialAction('game_invite_get_v2',{inviteId:launch.privateInvite},{userInitiated:true});
+      if(!r.invite||['completed','expired','cancelled','declined'].includes(r.invite.status)){clearGameUrlParams();}
+    }catch(error){if(/not_found|room_closed/.test(error.message))clearGameUrlParams();}
+  }
   try {
     const { shardWallet } = await import('../shards/wallet-service.js');
     await shardWallet.refresh();
@@ -12581,7 +12590,8 @@ export const renderGameCenterHost = async ({ container } = {}) => {
     const iframe = frameWrap.querySelector('iframe');
     // Сразу стираем параметр из родительского URL, чтобы при обновлении страницы (F5) не отправить дубль-вызов
     if (invite.hasInvite || invite.isSendingInvite || invite.hasPrivateInvite) {
-      clearGameUrlParams();
+      clearGameUrlParams();declineBtn?.remove();
+      const message=container.querySelector('.gc-panel-text');if(message)message.textContent=cfg.message;
     }
     iframe?.addEventListener(
       'load',
@@ -12596,6 +12606,9 @@ export const renderGameCenterHost = async ({ container } = {}) => {
       config: cfg,
       onState: st => {
         if (st?.state === 'closed_by_game') {
+          clearGameUrlParams();
+          declineBtn?.remove();
+          const message=container.querySelector('.gc-panel-text');if(message)message.textContent=cfg.message;
           bridge?.destroy?.();
           bridge = null;
           try {
@@ -14737,6 +14750,11 @@ export const bindConsoleSettingsSection = root => {
         <span>Проекция на 10 000 пользователей за то же окно с таким же поведением</span>
         <strong>${rub(snapshot.totals.projected10000Rub)}</strong>
       </div>
+      <details class="cloud-console-unknown" open><summary>По разделам · оценка на 10 000 пользователей</summary>
+        <div style="overflow-x:auto"><table><thead><tr><th>Раздел</th><th>₽ / 10 000</th><th>Доля цены</th><th>Вызовы</th><th>YDB query</th></tr></thead><tbody>
+          ${(snapshot.categories||[]).map(g=>`<tr><td>${esc(g.label)}</td><td>${rub(g.projected10000Rub)}</td><td>${g.costSharePct.toFixed(1)}%</td><td>${g.calls}</td><td>${g.queryCount}</td></tr>`).join('')}
+        </tbody></table></div><small>Одинаковое окно наблюдения и поведение. Стоимость YDB RU сюда не входит. Общие аккаунтные вызовы показаны отдельно; назначение статических ресурсов может быть неизвестно.</small>
+      </details>
       <div class="cloud-console-note">Тарифы унаследованы и не подтверждены. Не включены YDB RU, вычисления функции, хранение, логи и часть внешнего трафика. Внешних обращений без цены: <b>${snapshot.totals.unpricedCalls}</b>. Экстраполяция не означает суточный или месячный счёт.</div>
       <div class="cloud-console-note">Скользящее окно: <b>${esc(from)}</b> — <b>${esc(until)}</b>. Всё старше 24 часов удаляется автоматически. Request/response body, OAuth token, social session, идентификаторы аккаунта и UID треков не сохраняются.</div>
       ${snapshot.diagnostics.truncated ? '<div class="cloud-console-note cloud-console-note--warn">Журнал достиг лимита 5000 событий. Агрегаты отражают только сохранённую часть суток; это само по себе может быть признаком request storm.</div>' : ''}
@@ -19642,7 +19660,7 @@ window.addEventListener('pagehide', persistGameEvents);
 let gameDropped = 0;
 let gameRateAt = 0;
 let gameRateCount = 0;
-const gameStages = new Set(['rpc_result', 'rpc_send', 'network_status', 'host_rpc', 'host_ready', 'host_save', 'lifecycle', 'signal_policy', 'recovery']);
+const gameStages = new Set(['rpc_queue','rpc_result', 'rpc_send', 'network_status', 'host_rpc', 'host_ready', 'host_save', 'lifecycle', 'signal_policy', 'recovery']);
 export const recordGameDiagnostic = input => {
   if (!input || !gameStages.has(input.stage)) return;
   const at = Date.now();
@@ -20259,6 +20277,28 @@ const egressCost = rows => rows.reduce((sum, row) => {
   return sum;
 }, 0);
 
+const USAGE_GROUPS={music:'Музыка',statistics:'Статистика',achievements:'Достижения',games:'Игры',messages:'Сообщения и звонки',backup:'Бэкап',social:'Друзья и уведомления',account:'Аккаунт и кошелёк',resources:'Ресурсы приложения',other:'Прочее'};
+export const classifyCloudUsage = row => {
+  const a=String(row.action||'');
+  if(/^backup[:_]/.test(a))return 'backup';
+  if(/^(game_|room_|signal_|ranked_|lan_|nearby_game|leaderboard_)/.test(a))return 'games';
+  if(/^(chat_|voice_|crypto_|rtc_config)/.test(a))return 'messages';
+  if(/^(achievement_|loyalty_|pwa_|sleep_timer)/.test(a))return 'achievements';
+  if(/^(listen_|logical_listen|playback_|favorite_|music_)/.test(a)||row.service==='object_storage_media')return 'music';
+  if(/^(stat|analytics)/.test(a))return 'statistics';
+  if(/^(friend|presence_|push_|webpush_|nearby_friend)/.test(a))return 'social';
+  if(/^(social_session|account_|profile_|wallet_|timezone_)/.test(a))return 'account';
+  if(a==='RESOURCE'||row.service==='object_storage')return 'resources';
+  return 'other';
+};
+const usageCategories = rows => {
+  const groups=Object.entries(USAGE_GROUPS).map(([id,label])=>({id,label,calls:0,queryCount:0,errors:0,observedCostRub:0,projected10000Rub:0,actions:[]}));
+  for(const row of rows){const g=groups.find(g=>g.id===classifyCloudUsage(row));g.calls+=number(row.calls);g.queryCount+=number(row.queryCount);g.errors+=number(row.errors);
+    g.observedCostRub+=operationCost(row)+egressCost([row])+number(row.internalWebPushCalls)*number(rates().functionMillion)/1e6;
+    g.actions.push({action:row.action,calls:row.calls,queryCount:row.queryCount});}
+  const total=groups.reduce((s,g)=>s+g.observedCostRub,0);
+  return groups.map(g=>({...g,projected10000Rub:g.observedCostRub*10000,costSharePct:total?100*g.observedCostRub/total:0}));
+};
 export const getCloudUsageSnapshot = () => {
   const changed = pruneState();
   if (changed) saveState();
@@ -20280,6 +20320,7 @@ export const getCloudUsageSnapshot = () => {
     observedUntilAt: Date.now(),
     updatedAt: state.updatedAt,
     rows,
+    categories:usageCategories(rows),
     suppressedRows,
     recent: events,
     totals: {
