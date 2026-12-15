@@ -142,7 +142,7 @@ F всегда относится к playing-context, а не к просто о
 [/scripts/app/showcase/] actions.js, edit.js, index.js, lyrics-search.js, modals.js, playlists.js, render.js, search.js, store.js
 [/scripts/ci/] generate-listen-catalog.mjs, generate-lyrics-index.mjs, generate-p2p-catalog.mjs, generate-track-profiles-index.mjs, lint-sw.mjs, normalize-track-profile.mjs, push-release.sh, sync-version.mjs, test-audio-sources.mjs, test-backup-coordinator.mjs, test-backup-scheduler.mjs, test-cloudru-worker.mjs, test-data-sources-browser.py, test-data-sources-real-worker.py, test-p2p.mjs, test-recommendation-score.mjs, test-stats-v5.mjs, test-track-similarity.mjs, validate-content.mjs, validate-contracts.mjs, validate-intel-profiles.mjs, validate-jsdelivr.mjs, validate-manifest.mjs
 [/scripts/ci/contracts/] backup-analytics.mjs
-[/scripts/core/] app-activity.js, audio-source-policy.js, bootstrap.js, cloud-usage-meter.js, config.js, device-context.js, device-identity.js, device-linking.js, device-profile.js, favorites-manager.js, friends-diagnostics.js, social-session.js, static-media-catalog.js, static-media.js, timezone-policy.js, utils.js, yandex-auth.js, yandex-backup-v7.js
+[/scripts/core/] app-activity.js, audio-source-policy.js, bootstrap.js, cloud-usage-meter.js, config.js, device-context.js, device-identity.js, device-linking.js, device-profile.js, favorites-manager.js, friends-diagnostics.js, invite-center.js, social-session.js, static-media-catalog.js, static-media.js, timezone-policy.js, utils.js, yandex-auth.js, yandex-backup-v7.js
 [/scripts/e2e/] favorites.spec.js, player.spec.js, playwright.config.js, utils.js
 [/scripts/intel/] bootstrap.js, flags.js, roadmap.js
 [/scripts/intel/listener/] listener-profile.js
@@ -1734,8 +1734,8 @@ jobs:
 //=================================================
 // FILE: /service-worker.js
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
-const SW_VERSION = '9.6.9';
-const SW_CACHE_REVISION = 'p2p-recovery-2';
+const SW_VERSION = '9.6.9-private-invites-1';
+const SW_CACHE_REVISION = 'p2p-recovery-2-private-invites-1';
 const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-1-ru-step5`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 let isAirplaneMode = false;
 
@@ -2081,7 +2081,8 @@ self.addEventListener('notificationclick', e => {
         kind: data.kind || '',
         fromFriendId: data.fromFriendId || '',
         msgId: data.msgId || '',
-        callId: data.callId || ''
+        callId: data.callId || '',
+        inviteId: data.inviteId || ''
       });
       return;
     }
@@ -9618,7 +9619,7 @@ export default {
     if (!('serviceWorker' in navigator)) return;
     const openFromUrl = async raw => {
       try {
-        if (new URL(raw || W.location.href,W.location.href).searchParams.has('gameInvite')) {
+        if (['gameInvite','privateInvite'].some(k=>new URL(raw || W.location.href,W.location.href).searchParams.has(k))) {
           const entry=await earlyInvites;
           if(entry?.openMusicGameInvite(raw)) return;
         }
@@ -9733,12 +9734,12 @@ export default {
             W.history.replaceState(null, '', cleanUrl);
             await W.AlbumsManager?.loadAlbum?.(W.APP_CONFIG?.SPECIAL_PROFILE_KEY || '__profile__');
           } catch {}
-        } else if ((hasGame || hasFriends) && !prms.has('gameInvite')) {
+        } else if ((hasGame || hasFriends) && !prms.has('gameInvite') && !prms.has('privateInvite')) {
           try {
             await W.AlbumsManager?.loadAlbum?.(hasGame ? W.APP_CONFIG?.SPECIAL_GAMES_KEY || W.SPECIAL_GAMES_KEY || '__games__' : W.APP_CONFIG?.SPECIAL_FRIENDS_KEY || W.SPECIAL_FRIENDS_KEY || '__friends__');
           } catch {}
         }
-        if (!prms.has('gameInvite') && !new URLSearchParams(W.location.search).has('join')) await rP().catch(() => {});
+        if (!prms.has('gameInvite') && !prms.has('privateInvite') && !new URLSearchParams(W.location.search).has('join')) await rP().catch(() => {});
         W.__appReady = true;
         W.dispatchEvent(new CustomEvent('app:ready'));
       } catch (e) {
@@ -10461,7 +10462,7 @@ import { requestSocialAction, getSocialServerBackoffState, getSocialSession, inv
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.9';
+const FRIENDS_BUILD = '9.6.9-private-invites-1';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-ru-step4`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}`;
 let _socialSessionRetryAt = 0;
@@ -10486,6 +10487,7 @@ const isFriendsRuntimeActive = () => isFriendsSectionActive() || _embeddedFriend
 const stopFriendsBackgroundTasks = () => {
   clearTimeout(_pushTimer);
   clearTimeout(_heartbeatTimer);
+  stopPrivateInvitePolling();
   _pushTimer = 0;
   _heartbeatTimer = 0;
 };
@@ -10512,6 +10514,7 @@ const resumeFriendsBackgroundTasks = async () => {
   }
   startPresenceHeartbeat();
   startPushPolling();
+  pollPrivateInvites();
   return true;
 };
 const friendsFeatureCards = () => `
@@ -10688,9 +10691,49 @@ const isStaleSessionPush = push => {
   return false;
 };
 const shownGameInvites = new Set();
+const inviteSeen=new Map();
+let inviteUi=null, inviteCursor='', inviteRevision='', invitePollTimer=0, invitePollBusy=false, invitePollFailures=0;
+const inviteChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('vi3-private-game-invites-v1'):null;
+const inviteTabId=(crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`).slice(0,80);
+const inviteLeaseKey='vi3:private-invite-coordinator:v1';
+const inviteIsLeader=()=>{try{const lease=JSON.parse(localStorage.getItem(inviteLeaseKey)||'null');if(lease?.tab!==inviteTabId&&lease?.until>Date.now())return false;localStorage.setItem(inviteLeaseKey,JSON.stringify({tab:inviteTabId,until:Date.now()+9000}));return true;}catch{return true;}};
+const inviteBroadcast=(type,data={})=>inviteChannel?.postMessage({type,data,at:Date.now(),tab:inviteTabId});
+const showPrivateInvite=async inv=>{
+ if(!inv?.id||!_core?.isReady?.())return false;
+ const role=inv.role||(_core.identity?.friendId===inv.from?'sender':'recipient');
+ if(!inviteUi){const {createInviteCenter}=await import('../../core/invite-center.js');inviteUi=createInviteCenter({core:_core,onChat:id=>openFriendsChat(id),onStart:result=>startPrivateInvite(result)});}
+ inviteUi.show(inv,role);inviteBroadcast('show',{id:inv.id,role});return true;
+};
+const startPrivateInvite=async result=>{
+ const inv=result?.invite||result;if(!inv?.id)return false;
+ const role=inv.role||(_core.identity?.friendId===inv.from?'sender':'recipient');
+ const url=new URL(W.location.href);url.searchParams.set('gcGame',inv.gameId);url.searchParams.set('privateInvite',inv.id);url.searchParams.set('inviteRole',role==='sender'?'host':'guest');url.searchParams.delete('openFriends');
+ W.history.pushState(null,'',url.href);await W.AlbumsManager?.loadAlbum?.(W.APP_CONFIG?.SPECIAL_GAMES_KEY||'__games__');return true;
+};
+const showPrivateInvitePush=async push=>{
+ if(!push?.inviteId||shownGameInvites.has(push.inviteId))return;
+ shownGameInvites.add(push.inviteId);if(shownGameInvites.size>200)shownGameInvites.delete(shownGameInvites.values().next().value);
+ try{const result=await _core.getGameInvite(push.inviteId);if(result?.invite)await showPrivateInvite(result.invite);}
+ catch{W.NotificationSystem?.warning?.('Приглашение уже недоступно. Откройте вкладку «Приглашения» в разделе «Друзья».');}
+};
+const pollPrivateInvites=async()=>{
+ if(invitePollBusy||D.hidden||!isFriendsRuntimeActive()||!_core?.isReady?.()){return;}if(!inviteIsLeader()){clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,5000);return;}
+ invitePollBusy=true;const started=Date.now();
+ try{
+   const result=await _core.listGameInvites({cursor:'',revision:inviteRevision});invitePollFailures=0;
+   if(result.revision&&result.revision!==inviteRevision){inviteRevision=result.revision;inviteBroadcast('changed',{revision:inviteRevision});
+    for(const inv of result.invites||[]){if(inviteSeen.get(inv.id)===inv.revision)continue;inviteSeen.set(inv.id,inv.revision);if((inv.role==='recipient'&&inv.status==='pending')||(inv.role==='sender'&&inv.status==='accepted')||inv.status==='ready'){await showPrivateInvite(inv);break;}}
+   }
+   traceFriends('invite_poll',{outcome:'ok',durationMs:Date.now()-started,source:'active_tab'});
+ }catch(error){invitePollFailures++;traceFriends('invite_poll',{outcome:'error',durationMs:Date.now()-started,source:'active_tab'});}
+ finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&isFriendsRuntimeActive())invitePollTimer=setTimeout(pollPrivateInvites,Math.min(15000,invitePollFailures?5000+invitePollFailures*3000:5000));}
+};
+const stopPrivateInvitePolling=()=>{clearTimeout(invitePollTimer);invitePollTimer=0;};
+inviteChannel?.addEventListener('message',event=>{const m=event.data;if(!m||m.tab===inviteTabId)return;if(m.type==='show'){if(inviteUi)inviteUi.close();return;} if(m.type==='changed'&&isFriendsRuntimeActive())_ui?.refresh?.();});
 const handlePushes = async items => {
   for (const push of items) {
     if (isStaleSessionPush(push)) continue;
+    if (push.kind === 'GAME_INVITE_V2') { await showPrivateInvitePush(push); continue; }
     if (push.kind === 'CHAT_MESSAGE') {
       const activeChatId = _ui?.getActiveChatFriendId?.() || '';
       if (activeChatId && activeChatId === push.fromFriendId && _ui?.pushIncomingChat?.(push)) {
@@ -11022,14 +11065,13 @@ const enableWebPushFromUi = async () => {
   }
 };
 const onGameInvite = async ({ friendId, gameId }) => {
-  D.querySelectorAll('.vf-modal-ov').forEach(node => node.vfClose ? node.vfClose() : node.remove());
-  if (!D.querySelector('.vf-modal-ov')) [D.documentElement,D.body].forEach(node=>node.classList.remove('vf-modal-lock'));
-  const u = new URL(W.location.href);
-  u.searchParams.set('gcGame', gameId);
-  u.searchParams.set('inviteFriend', friendId);
-  W.history.pushState(null, '', u.toString());
-  W.AlbumsManager?.loadAlbum?.(W.APP_CONFIG?.SPECIAL_GAMES_KEY || '__games__');
-  W.NotificationSystem?.success?.('Запускаем игру...');
+  if(!_core?.isReady?.())await applyIdentity();
+  const requestId=crypto.randomUUID?.()||`${Date.now()}_${Math.random()}`;
+  const result=await _core.createGameInvite({toFriendId:friendId,gameId,requestId});
+  if(!result?.ok||!result.invite)throw new Error(result?.reason||'Не удалось создать приглашение');
+  inviteBroadcast('changed',{id:result.invite.id});
+  await showPrivateInvite(result.invite);
+  W.NotificationSystem?.success?.('Приватное приглашение отправлено');
 };
 export const getFriendsWebPushEnabled = () => !!_webPushReady;
 export const enableFriendsWebPush = () => enableWebPushFromUi();
@@ -11077,6 +11119,7 @@ export const mountFriendsBlock = async ({ container } = {}) => {
   loadUnread();
   _ui = mountFriendsUI(container, _core, {
     onGameInvite,
+    onPrivateInviteStart: startPrivateInvite,
     onEnableWebPush: enableWebPushFromUi,
     getWebPushEnabled: () => _webPushReady,
     getUnread: friendId => {
@@ -11091,13 +11134,13 @@ export const mountFriendsBlock = async ({ container } = {}) => {
     onVoiceStateChange: publishVoiceActivity
   });
   const clickedBeforeIdentity = new URL(W.location.href).searchParams.get('gameInvite');
-  if (clickedBeforeIdentity) await recoverClickedGameInvite(clickedBeforeIdentity);
+  if (clickedBeforeIdentity) { try { await recoverPrivateGameInvite(clickedBeforeIdentity); } catch { if(!clickedBeforeIdentity.startsWith('pi_'))await recoverClickedGameInvite(clickedBeforeIdentity); } }
   await applyIdentity();
   const url = new URL(W.location.href);
   const chatWith = url.searchParams.get('chatWith');
   const voiceWith = url.searchParams.get('voiceWith');
   const clickedGameInvite = url.searchParams.get('gameInvite');
-  if (clickedGameInvite) await recoverClickedGameInvite(clickedGameInvite);
+  if (clickedGameInvite) { try { await recoverPrivateGameInvite(clickedGameInvite); } catch { if(!clickedGameInvite.startsWith('pi_'))await recoverClickedGameInvite(clickedGameInvite); } }
   if (chatWith && _core?.isReady?.()) {
     setTimeout(() => openFriendsChat(chatWith), 350);
     url.searchParams.delete('chatWith');
@@ -11154,6 +11197,7 @@ export const mountFriendsBlock = async ({ container } = {}) => {
           if (friendId) await openFriendsChat(friendId);
           return;
         }
+        if (kind === 'GAME_INVITE_V2') { const id=url.searchParams.get('gameInvite')||url.searchParams.get('privateInvite'); if(id){if(!isFriendsSectionActive())await W.AlbumsManager?.loadAlbum?.(W.APP_CONFIG?.SPECIAL_FRIENDS_KEY||FRIENDS_KEY);await recoverPrivateGameInvite(id);return;} }
         if (kind === 'GAME_INVITE') {
           const id = url.searchParams.get('gameInvite');
           if (id) { await recoverClickedGameInvite(id); return; }
@@ -11176,10 +11220,18 @@ export const mountFriendsBlock = async ({ container } = {}) => {
 };
 export default { mountFriendsBlock };
 
+export const recoverPrivateGameInvite = async inviteId => {
+  if(!_core){const {FriendsCore}=await import(FRIENDS_CORE_URL);_core=new FriendsCore();}
+  await applyIdentity();if(!_core.isReady())return false;
+  const result=await _core.getGameInvite(inviteId);return result?.invite?showPrivateInvite(result.invite):false;
+};
 export const recoverMusicGameInvite = async pushId => {
   if (!W.Modals?.choice) await import('../../ui/modals.js');
   return recoverClickedGameInvite(pushId);
 };
+
+export const createPrivateGameInvite = args => onGameInvite(args);
+export const openPrivateGameInvite = result => startPrivateInvite(result);
 
 //=================================================
 // FILE: /scripts/app/friends/invite-entry.js
@@ -11188,13 +11240,9 @@ let pendingId='', busy=false, completed=new Set();
 const valid=id=>/^[A-Za-z0-9_-]{1,120}$/.test(id);
 export const openMusicGameInvite = raw => {
   try {
-    const url=new URL(raw || location.href,location.href);
-    if(url.origin!==location.origin) return false;
-    const id=url.searchParams.get('gameInvite') || '';
-    if(!valid(id)) return false;
-    if(pendingId!==id) traceFriends('push_click',{source:'music',outcome:'received'});
-    pendingId=id;
-    void run(); return true;
+    const url=new URL(raw || location.href,location.href);if(url.origin!==location.origin)return false;
+    const id=url.searchParams.get('gameInvite')||url.searchParams.get('privateInvite')||'';if(!valid(id))return false;
+    if(pendingId!==id)traceFriends('push_click',{source:'music',outcome:'received'});pendingId=id;void run();return true;
   } catch {return false;}
 };
 const run=async()=>{
@@ -11205,7 +11253,7 @@ const run=async()=>{
   try {
     traceFriends('invite_ready',{outcome:'auth_ready'});
     const module=await import('./friends-block.js');
-    if(await module.recoverMusicGameInvite(id)) completed.add(id);
+    if(await module.recoverPrivateGameInvite(id)) completed.add(id);
   } catch {traceFriends('invite_ready',{outcome:'error'});}
   finally {busy=false; if(pendingId!==id) void run();}
 };
@@ -11848,7 +11896,7 @@ import { recordGameDiagnostic } from '../../core/cloud-usage-meter.js';
 import { requestSocialAction } from '../../core/social-session.js';
 import { getConfirmedListeningStats } from '../../analytics/confirmed-listening-stats.js';
 import { getLoyaltyState } from '../../analytics/loyalty-state.js';
-import { getEmbeddedFriendsRpcMethod } from 'https://vi3na1bita.website.yandexcloud.net/Friends/embedded-rpc-contract.js?v=9.6.9';
+import { getEmbeddedFriendsRpcMethod } from 'https://vi3na1bita.website.yandexcloud.net/Friends/embedded-rpc-contract.js?v=9.6.9-private-invites-1';
 const W = window;
 const safe = v => String(v == null ? '' : v).trim();
 const n = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -11879,6 +11927,7 @@ const GAME_SIGNALING_SCOPES = Object.freeze({
     'room_join_token_redeem',
     'room_get',
     'room_close',
+    'game_invite_connect_v2',
     'room_set_mode',
     'ranked_match_prepare',
     'ranked_stake_prepare',
@@ -12068,6 +12117,8 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
         result = module.getFriendsWebPushEnabled();
       } else if (method === 'enableEmbeddedWebPush') {
         result = await module.enableFriendsWebPush();
+      } else if (method === 'createPrivateGameInvite') { result=await module.createPrivateGameInvite(args[0]||{});
+      } else if (method === 'openPrivateGameInvite') { result=await module.openPrivateGameInvite(args[0]||{});
       } else if (method === 'setEmbeddedFriendsActive') {
         result = await module.setFriendsEmbeddedActive(args[0] || {});
       } else {
@@ -12423,7 +12474,7 @@ import { createGameBridgeHost } from './bridge-host.js';
 const W = window;
 const esc = s => W.Utils?.escapeHtml?.(String(s || '')) || String(s || '');
 const fallbackConfig = { status: 'off', enterEnabled: false, title: 'Зал Витрины', eyebrow: 'Game Center', message: 'Раздел временно недоступен.', disabledReason: 'Вход закрыт.', buttonText: 'Войти', roomUrl: './Games/index.html', revision: 'fallback', bridgeVersion: 1 };
-const GAME_URL_PARAMS = Object.freeze(['gcGame', 'game', 'inviteFriend', 'join', 'room', 'key', 'secret']);
+const GAME_URL_PARAMS = Object.freeze(['gcGame', 'game', 'inviteFriend', 'privateInvite', 'inviteRole', 'join', 'room', 'key', 'secret']);
 const clearGameUrlParams = ({ replace = true } = {}) => {
   const url = new URL(W.location.href);
   let changed = false;
@@ -12450,14 +12501,18 @@ const getInviteParams = () => {
   const gcGame = params.get('gcGame') || params.get('game') || '';
   const joinToken = params.get('join') || '';
   const inviteFriend = params.get('inviteFriend') || '';
-  return { hasInvite: gcGame === 'war_hearts' && !!joinToken, isSendingInvite: gcGame === 'war_hearts' && !!inviteFriend, gcGame, joinToken, inviteFriend };
+  const privateInvite = params.get('privateInvite') || '';
+  const inviteRole = params.get('inviteRole') || '';
+  return { hasPrivateInvite: gcGame === 'war_hearts' && !!privateInvite, privateInvite, inviteRole, hasInvite: gcGame === 'war_hearts' && !!joinToken, isSendingInvite: gcGame === 'war_hearts' && !!inviteFriend, gcGame, joinToken, inviteFriend };
 };
 const makeRoomUrl = cfg => {
   const url = new URL(String(cfg.roomUrl || './Games/index.html'), W.location.href);
   const invite = getInviteParams();
   url.searchParams.set('bridge', '1');
   url.searchParams.set('rev', cfg.revision || 'dev');
-  if (invite.hasInvite) {
+  if (invite.hasPrivateInvite) {
+    url.searchParams.set('gcGame',invite.gcGame);url.searchParams.set('privateInvite',invite.privateInvite);url.searchParams.set('inviteRole',invite.inviteRole);
+  } else if (invite.hasInvite) {
     url.searchParams.set('gcGame', invite.gcGame);
     url.searchParams.set('join', invite.joinToken);
   } else if (invite.isSendingInvite) {
@@ -12467,10 +12522,10 @@ const makeRoomUrl = cfg => {
   return url.toString();
 };
 const render = ({ cfg, mounted = false } = {}) => {
-  const canEnter = cfg.status === 'on' && cfg.enterEnabled;
+  const canEnter = (cfg.status === 'on' && cfg.enterEnabled) || getInviteParams().hasPrivateInvite || getInviteParams().hasInvite;
   const invite = getInviteParams();
-  const buttonText = invite.hasInvite ? 'Принять приглашение' : invite.isSendingInvite ? 'Запустить и пригласить' : esc(cfg.buttonText);
-  const message = invite.hasInvite ? 'Вас пригласили в сетевую игру. Можно войти как гость или авторизоваться, чтобы позже сохранять прогресс.' : invite.isSendingInvite ? 'Запустите игру, чтобы отправить вызов.' : esc(cfg.message);
+  const buttonText = invite.hasPrivateInvite ? (invite.inviteRole==='host'?'Начать игру':'Подключиться к игре') : invite.hasInvite ? 'Принять приглашение' : invite.isSendingInvite ? 'Запустить и пригласить' : esc(cfg.buttonText);
+  const message = invite.hasPrivateInvite ? (invite.inviteRole==='host'?'Друг подтвердил приглашение. Начните игру.':'Отправитель подтвердил игру. Подключайтесь.') : invite.hasInvite ? 'Вас пригласили в сетевую игру. Можно войти как гость или авторизоваться, чтобы позже сохранять прогресс.' : invite.isSendingInvite ? 'Запустите игру, чтобы отправить вызов.' : esc(cfg.message);
   return `<section class="gc-host" data-gc-status="${esc(cfg.status)}">
       <div class="gc-panel">
         <div class="gc-panel-kicker">${esc(cfg.eyebrow)}</div>
@@ -12478,7 +12533,7 @@ const render = ({ cfg, mounted = false } = {}) => {
         <div class="gc-panel-text">${message}</div>
         ${!canEnter ? `<div class="gc-panel-note">${esc(cfg.disabledReason)}</div>` : ''}
         <button class="gc-enter-btn" type="button" data-gc-enter ${canEnter ? '' : 'disabled'}>${mounted ? 'Комната открыта' : buttonText}</button>
-        ${invite.hasInvite && !mounted ? `<button class="gc-enter-btn" type="button" data-gc-decline style="background:transparent; border:1px solid rgba(255,49,89,0.4); color:#ff3159; box-shadow:none; margin-top:8px;">Отклонить</button>` : ''}
+        ${(invite.hasInvite||invite.hasPrivateInvite) && !mounted ? `<button class="gc-enter-btn" type="button" data-gc-decline style="background:transparent; border:1px solid rgba(255,49,89,0.4); color:#ff3159; box-shadow:none; margin-top:8px;">Отклонить</button>` : ''}
         <div class="gc-devline">rev: ${esc(cfg.revision)} · bridge v${Number(cfg.bridgeVersion || 1)}</div>
       </div>
       <div class="gc-frame-wrap" id="gc-frame-wrap" hidden></div>
@@ -12517,14 +12572,14 @@ export const renderGameCenterHost = async ({ container } = {}) => {
     frameWrap.innerHTML = `
         <div class="gc-launch-cover">
           <div class="gc-launch-logo">💔</div>
-          <b>${invite.hasInvite ? 'Подключаемся к вызову' : invite.isSendingInvite ? 'Готовим приглашение' : 'Открываем Зал Витрины'}</b>
+          <b>${invite.hasPrivateInvite ? 'Открываем приватное приглашение' : invite.hasInvite ? 'Подключаемся к вызову' : invite.isSendingInvite ? 'Готовим приглашение' : 'Открываем Зал Витрины'}</b>
           <span>Соединение будет настроено автоматически...</span>
         </div>
         <iframe class="gc-frame" title="Game Center" src="${esc(makeRoomUrl(cfg))}" sandbox="allow-scripts allow-forms allow-popups" allow="fullscreen" allowfullscreen referrerpolicy="no-referrer"></iframe>
       `;
     const iframe = frameWrap.querySelector('iframe');
     // Сразу стираем параметр из родительского URL, чтобы при обновлении страницы (F5) не отправить дубль-вызов
-    if (invite.hasInvite || invite.isSendingInvite) {
+    if (invite.hasInvite || invite.isSendingInvite || invite.hasPrivateInvite) {
       clearGameUrlParams();
     }
     iframe?.addEventListener(
@@ -12554,7 +12609,7 @@ export const renderGameCenterHost = async ({ container } = {}) => {
           host?.classList.remove('is-mounted');
           if (panel) panel.hidden = false;
           btn.disabled = false;
-          btn.textContent = getInviteParams().hasInvite ? 'Принять приглашение' : esc(cfg.buttonText);
+          btn.textContent = getInviteParams().hasPrivateInvite ? (getInviteParams().inviteRole==='host'?'Начать игру':'Подключиться к игре') : getInviteParams().hasInvite ? 'Принять приглашение' : esc(cfg.buttonText);
           // Если хост был перенесен в body при сворачивании, удаляем его
           if (host && host.parentElement === document.body) {
             host.remove();
@@ -12578,7 +12633,7 @@ export const renderGameCenterHost = async ({ container } = {}) => {
   W.addEventListener('games:join-request', W.__gcJoinRequestHandler);
   btn?.addEventListener('click', mountGameCenter);
   const invite = getInviteParams();
-  if (invite.hasInvite || invite.isSendingInvite) {
+  if (invite.hasInvite || invite.isSendingInvite || invite.hasPrivateInvite) {
     setTimeout(mountGameCenter, 80);
   }
   return true;
@@ -20806,6 +20861,27 @@ export const traceFriends = (stage, info = {}) => {
 };
 export const getFriendsDiagnostics = () => ({version:1,capacity:500,events:rows.map(row=>({...row}))});
 window.FriendsDiagnostics={snapshot:getFriendsDiagnostics,verbose(value=true){verbose=!!value;},clear(){rows.length=0;}};
+
+//=================================================
+// FILE: /scripts/core/invite-center.js
+import { traceFriends } from './friends-diagnostics.js';
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const labels={pending:'Ожидаем ответ',deferred:'Попросил подождать 10 минут',accepted:'Друг подтвердил участие',starting:'Создаём комнату',ready:'Комната готова',declined:'Приглашение отклонено',cancelled:'Приглашение отменено',expired:'Срок приглашения истёк'};
+export function createInviteCenter({core,onChat=()=>{},onStart=()=>{}}={}){
+ let root=null;
+ const close=()=>{root?.remove();root=null};
+ const show=(invite,role=invite?.role||'recipient')=>{
+  if(!invite?.id)return false;if(!document.getElementById('private-invite-css')){const style=document.createElement('style');style.id='private-invite-css';style.textContent='.vi3-invite-overlay{position:fixed;inset:0;z-index:100010;background:#000a;display:grid;place-items:center;padding:16px}.vi3-invite-card{width:min(430px,100%);background:#20202d;color:#fff;border:1px solid #ffffff22;border-radius:18px;padding:20px;box-sizing:border-box}.vi3-invite-card header{display:flex;gap:12px;align-items:center}.vi3-invite-card header div{flex:1}.vi3-invite-card small{display:block;opacity:.6}.vi3-invite-card button{padding:10px;border:1px solid #ffffff33;border-radius:10px;background:#ffffff11;color:inherit;cursor:pointer}.vi3-invite-actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.vi3-invite-card .vf-primary{background:#6550c9}';document.head.append(style);}close();const card=document.createElement('div');card.className='vf-modal-ov vi3-invite-overlay';card.innerHTML=`<section class="vf-modal vi3-invite-card" role="dialog" aria-modal="true"><header><span>🎮</span><div><b>${esc(role==='sender'?invite.toName||'Игрок':invite.fromName||'Друг')}</b><small>${esc(invite.gameId||'Игра')}</small></div><button type="button" data-min aria-label="Свернуть">−</button><button type="button" data-close aria-label="Закрыть">×</button></header><p data-status></p><div class="vi3-invite-actions"></div><button type="button" data-chat>Перейти в чат</button></section>`;document.body.append(card);root=card;
+  const status=card.querySelector('[data-status]'),actions=card.querySelector('.vi3-invite-actions');status.textContent=labels[invite.status]||'Приглашение';
+  const action=(title,op,primary=false)=>{const b=document.createElement('button');b.type='button';b.textContent=title;if(primary)b.classList.add('vf-primary');b.onclick=async()=>{b.disabled=true;try{if(op==='connect'){await onStart({invite});close();return;}if(op==='block'){await core.setGameInviteBlock(invite.role==='sender'?invite.to:invite.from,true);close();return;}const r=await core.respondGameInvite(invite.id,op);if(op==='start'&&r.invite)await onStart(r);else if(r.invite)show(r.invite,role);}catch(e){status.textContent=({private_invite_player_busy:'Игрок уже участвует в другой игре.',private_invite_unavailable:'Приглашение недоступно или заблокировано.',private_invite_expired:'Время приглашения истекло.',private_invite_conflict:'Состояние обновилось в другой вкладке. Обновите список.'}[e.message]||'Не удалось выполнить действие. Повторите попытку.');}finally{b.disabled=false;}};actions.append(b);};
+  if(role==='recipient'&&['pending','deferred'].includes(invite.status)){action('Играть','accept',true);action('Отложить на 10 минут','defer');action('Отклонить','decline');}
+  if(role==='sender'){if(invite.status==='accepted')action('Начать игру','start',true);if(['pending','deferred'].includes(invite.status))action('Напомнить через 5 минут','remind');if(['pending','accepted','deferred'].includes(invite.status))action('Отменить','cancel');}
+  if(invite.status==='ready')action(role==='sender'?'Открыть игру':'Подключиться','connect',true);if(role==='recipient'&&['pending','deferred'].includes(invite.status))action('Заблокировать приглашения','block');
+  card.querySelector('[data-close]').onclick=close;card.querySelector('[data-min]').onclick=close;card.querySelector('[data-chat]').onclick=()=>onChat(role==='sender'?invite.to:invite.from);
+  traceFriends('invite_modal',{outcome:'shown',source:'private-invite'});return true;
+ };
+ return {show,close};
+}
 
 //=================================================
 // FILE: /scripts/core/social-session.js
