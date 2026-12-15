@@ -329,6 +329,10 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     if (!alive || e.source !== iframe?.contentWindow) return;
     const d = e.data || {};
     if (d.kind !== 'vitrina:game' || d.bridgeId !== bridgeId) return;
+    if (d.type === 'GC_GAME_VISIBLE') {
+      try { requireCapability(d.payload, ['war_hearts']); onState?.({state:'game_visible'}); } catch {}
+      return;
+    }
     if (d.type === 'GC_DIAGNOSTIC') {
       recordGameDiagnostic(d.payload);
       return;
@@ -540,3 +544,4 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
   };
 };
 export default { createGameBridgeHost };
+

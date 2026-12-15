@@ -233,23 +233,68 @@ const isStaleSessionPush = push => {
 };
 const shownGameInvites = new Set();
 const inviteSeen=new Map();
+let directInviteLock = '';
+const directInviteIntents = new Map();
+const directInviteActive = () => !!directInviteLock || W.__gameActivity?.active === true;
+const rememberDirectInvite = inv => {
+ if(directInviteLock && directInviteLock!==inv.id)throw new Error('private_invite_player_busy');
+ directInviteLock=inv.id;directInviteIntents.set(inv.id,Date.now()+120000);
+ inviteAwaitingResponse=true;
+ clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,100);
+};
+const directInviteJobs = new Map();
+const directInviteOpened = new Set();
 let inviteUi=null, inviteCursor='', inviteRevision='', invitePollTimer=0, invitePollBusy=false, invitePollFailures=0;
 const inviteChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('vi3-private-game-invites-v1'):null;
 const inviteTabId=(crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`).slice(0,80);
 const inviteLeaseKey='vi3:private-invite-coordinator:v1';
 const inviteIsLeader=()=>{try{const lease=JSON.parse(localStorage.getItem(inviteLeaseKey)||'null');if(lease?.tab!==inviteTabId&&lease?.until>Date.now())return false;localStorage.setItem(inviteLeaseKey,JSON.stringify({tab:inviteTabId,until:Date.now()+40000}));return true;}catch{return true;}};
 const inviteBroadcast=(type,data={})=>inviteChannel?.postMessage({type,data,at:Date.now(),tab:inviteTabId});
+const continueDirectInvite = async inv => {
+ const until=directInviteIntents.get(inv.id)||0;
+ if(until<Date.now() || D.hidden || directInviteOpened.has(inv.id)) return false;
+ if(directInviteLock && directInviteLock!==inv.id)return false;
+ if(['cancelled','declined','expired','completed'].includes(inv.status)){directInviteIntents.delete(inv.id);if(directInviteLock===inv.id)directInviteLock='';inviteUi?.close();return false;}
+ if(directInviteJobs.has(inv.id)) return true;
+ if(W.__gameActivity?.active === true && !directInviteLock)return false;
+ if(!['accepted','ready'].includes(inv.status)) return false;
+ const job=(async()=>{
+  let next=inv;
+  directInviteLock=inv.id;
+  traceFriends('invite_accept',{outcome:'launch'});
+  inviteUi?.showLoading?.();
+  if(inv.status==='accepted' && inv.role==='sender') {
+   const response=await _core.respondGameInvite(inv.id,'start');
+   next=response?.invite;
+  }
+  if(next?.status!=='ready')return;
+  await startPrivateInvite({invite:next});
+  directInviteOpened.add(inv.id);directInviteIntents.delete(inv.id);if(directInviteLock===inv.id)directInviteLock='';
+  inviteUi?.close();
+ })();
+ directInviteJobs.set(inv.id,job);
+ try {await job;} catch(error){inviteUi?.show?.(inv,inv.role);W.NotificationSystem?.warning?.('Не удалось продолжить подключение. Откройте приглашение и повторите.');}
+ finally {directInviteJobs.delete(inv.id);}
+ return true;
+};
 const showPrivateInvite=async inv=>{
  if(!inv?.id||!_core?.isReady?.())return false;
+ if(await continueDirectInvite(inv))return true;
+ if(directInviteOpened.has(inv.id))return false;
+ if(directInviteActive() && directInviteLock!==inv.id)return false;
  const role=inv.role||(_core.identity?.friendId===inv.from?'sender':'recipient');
- if(!inviteUi){const {createInviteCenter}=await import('../../core/invite-center.js');inviteUi=createInviteCenter({core:_core,onChat:id=>openFriendsChat(id),onStart:result=>startPrivateInvite(result)});}
- inviteUi.show(inv,role);if(['pending','accepted','starting'].includes(inv.status)){inviteAwaitingResponse=true;clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,3500+Math.random()*1000);}inviteBroadcast('show',{id:inv.id,role});return true;
+ if(!inviteUi){const {createInviteCenter}=await import('../../core/invite-center.js');inviteUi=createInviteCenter({core:_core,onChat:id=>openFriendsChat(id),onAccept:rememberDirectInvite,onCancelIntent:inv=>{directInviteIntents.delete(inv.id);if(directInviteLock===inv.id)directInviteLock='';},onStart:result=>startPrivateInvite(result)});}
+ inviteUi.show(inv,role);if(['pending','accepted','starting'].includes(inv.status)){inviteAwaitingResponse=true;clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,1500+Math.random()*250);}inviteBroadcast('show',{id:inv.id,role});return true;
 };
 const startPrivateInvite=async result=>{
  const inv=result?.invite||result;if(!inv?.id)return false;
  const role=inv.role||(_core.identity?.friendId===inv.from?'sender':'recipient');
  const url=new URL(W.location.href);url.searchParams.set('gcGame',inv.gameId);url.searchParams.set('privateInvite',inv.id);url.searchParams.set('inviteRole',role==='sender'?'host':'guest');url.searchParams.delete('openFriends');
- W.history.pushState(null,'',url.href);await W.AlbumsManager?.loadAlbum?.(W.APP_CONFIG?.SPECIAL_GAMES_KEY||'__games__');return true;
+ W.history.pushState(null,'',url.href);
+ const key=W.APP_CONFIG?.SPECIAL_GAMES_KEY||'__games__';
+ if(W.AlbumsManager?.getCurrentAlbum?.()===key)W.dispatchEvent(new CustomEvent('games:join-request'));
+ else await W.AlbumsManager?.loadAlbum?.(key);
+ return true;
 };
 const showPrivateInvitePush=async push=>{
  if(!push?.inviteId)return;
@@ -259,19 +304,21 @@ const showPrivateInvitePush=async push=>{
 };
 let inviteAwaitingResponse=false;
 const pollPrivateInvites=async()=>{
- if(invitePollBusy||D.hidden||!isFriendsRuntimeActive()||!_core?.isReady?.()){return;}if(!inviteIsLeader()){clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,15000);return;}
+ if(invitePollBusy||D.hidden||(!isFriendsRuntimeActive()&&!directInviteLock)||!_core?.isReady?.()){return;}if(!directInviteLock&&!inviteIsLeader()){clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,15000);return;}
+ if(directInviteLock && !directInviteOpened.has(directInviteLock) && (directInviteIntents.get(directInviteLock)||0)<Date.now()){directInviteIntents.delete(directInviteLock);directInviteLock='';inviteUi?.close();W.NotificationSystem?.warning?.('Время подключения истекло. Приглашение доступно во вкладке «Приглашения».');}
  invitePollBusy=true;const started=Date.now();
  try{
    const result=await _core.listGameInvites({cursor:'',revision:inviteRevision});invitePollFailures=0;
    if(result.invites)inviteAwaitingResponse=result.invites.some(x=>['pending','accepted','starting'].includes(x.status)&&Date.now()-Number(x.updatedAt||x.createdAt)<120000);
+   for(const inv of result.invites||[]) { if(await continueDirectInvite(inv)) break; }
    if(result.revision&&result.revision!==inviteRevision){inviteRevision=result.revision;inviteBroadcast('changed',{revision:inviteRevision});
-    for(const inv of result.invites||[]){if(inviteSeen.get(inv.id)===inv.revision)continue;inviteSeen.set(inv.id,inv.revision);if((inv.role==='recipient'&&inv.status==='pending')||(inv.role==='sender'&&inv.status==='accepted')||inv.status==='ready'){await showPrivateInvite(inv);break;}}
+    for(const inv of result.invites||[]){if(directInviteOpened.has(inv.id))continue;if(inviteSeen.get(inv.id)===inv.revision)continue;inviteSeen.set(inv.id,inv.revision);if((inv.role==='recipient'&&inv.status==='pending')||(inv.role==='sender'&&inv.status==='accepted')||inv.status==='ready'){await showPrivateInvite(inv);break;}}
    }
    traceFriends('invite_poll',{outcome:'ok',durationMs:Date.now()-started,source:'active_tab'});
  }catch(error){invitePollFailures++;traceFriends('invite_poll',{outcome:'error',durationMs:Date.now()-started,source:'active_tab'});}
- finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&isFriendsRuntimeActive())invitePollTimer=setTimeout(pollPrivateInvites,Math.min(60000,invitePollFailures?15000+invitePollFailures*5000:inviteAwaitingResponse?3500+Math.random()*1000:30000+Math.random()*3000));}
+ finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&(isFriendsRuntimeActive()||directInviteLock))invitePollTimer=setTimeout(pollPrivateInvites,Math.min(60000,invitePollFailures?15000+invitePollFailures*5000:inviteAwaitingResponse?1500+Math.random()*250:30000+Math.random()*3000));}
 };
-const stopPrivateInvitePolling=()=>{clearTimeout(invitePollTimer);invitePollTimer=0;};
+const stopPrivateInvitePolling=()=>{clearTimeout(invitePollTimer);invitePollTimer=directInviteLock&&!D.hidden?setTimeout(pollPrivateInvites,1500):0;};
 inviteChannel?.addEventListener('message',event=>{const m=event.data;if(!m||m.tab===inviteTabId)return;if(m.type==='show'){if(inviteUi)inviteUi.close();return;} if(m.type==='changed'&&isFriendsRuntimeActive())_ui?.refresh?.();});
 const handlePushes = async items => {
   for (const push of items) {
@@ -324,6 +371,7 @@ const handlePushes = async items => {
     }
     if (push.kind === 'GAME_INVITE_ENDED') { W.NotificationSystem?.info?.(push.text || 'Приглашение закрыто'); continue; }
     if (push.kind === 'GAME_INVITE') {
+      if(directInviteActive())continue;
       if (push.pushId && shownGameInvites.has(push.pushId)) continue;
       if (push.pushId) { shownGameInvites.add(push.pushId); if (shownGameInvites.size > 100) shownGameInvites.delete(shownGameInvites.values().next().value); }
       if (!W.Modals?.choice) {
@@ -612,6 +660,7 @@ const onGameInvite = async ({ friendId, gameId }) => {
   const requestId=crypto.randomUUID?.()||`${Date.now()}_${Math.random()}`;
   const result=await _core.createGameInvite({toFriendId:friendId,gameId,requestId});
   if(!result?.ok||!result.invite)throw new Error(result?.reason||'Не удалось создать приглашение');
+  directInviteIntents.set(result.invite.id,Date.now()+120000);
   inviteBroadcast('changed',{id:result.invite.id});
   await showPrivateInvite(result.invite);
   W.NotificationSystem?.success?.('Приватное приглашение отправлено');
@@ -663,6 +712,7 @@ export const mountFriendsBlock = async ({ container } = {}) => {
   _ui = mountFriendsUI(container, _core, {
     onGameInvite,
     onPrivateInviteStart: startPrivateInvite,
+    onPrivateInviteAccept: rememberDirectInvite,
     onEnableWebPush: enableWebPushFromUi,
     getWebPushEnabled: () => _webPushReady,
     getUnread: friendId => {
@@ -775,3 +825,4 @@ export const recoverMusicGameInvite = async pushId => {
 
 export const createPrivateGameInvite = args => onGameInvite(args);
 export const openPrivateGameInvite = result => startPrivateInvite(result);
+

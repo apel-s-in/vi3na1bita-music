@@ -121,7 +121,7 @@ export const renderGameCenterHost = async ({ container } = {}) => {
     iframe?.addEventListener(
       'load',
       () => {
-        frameWrap.querySelector('.gc-launch-cover')?.remove();
+        if (!invite.hasPrivateInvite) frameWrap.querySelector('.gc-launch-cover')?.remove();
       },
       { once: true }
     );
@@ -130,6 +130,7 @@ export const renderGameCenterHost = async ({ container } = {}) => {
       iframe,
       config: cfg,
       onState: st => {
+        if (st?.state === 'game_visible') frameWrap.querySelector('.gc-launch-cover')?.remove();
         if (st?.state === 'closed_by_game') {
           clearGameUrlParams();
           declineBtn?.remove();
@@ -164,7 +165,7 @@ export const renderGameCenterHost = async ({ container } = {}) => {
   };
   if (W.__gcJoinRequestHandler) W.removeEventListener('games:join-request', W.__gcJoinRequestHandler);
   W.__gcJoinRequestHandler = () => {
-    if (!container.isConnected || !getInviteParams().hasInvite) return;
+    if (!container.isConnected || !(getInviteParams().hasInvite || getInviteParams().hasPrivateInvite)) return;
     bridge?.destroy?.(); bridge = null;
     if (btn) btn.disabled = false;
     mountGameCenter();
@@ -178,3 +179,4 @@ export const renderGameCenterHost = async ({ container } = {}) => {
   return true;
 };
 export default { renderGameCenterHost };
+
