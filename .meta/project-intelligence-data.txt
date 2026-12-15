@@ -20851,7 +20851,7 @@ const showPrivateInvitePush=async push=>{
  catch{W.NotificationSystem?.warning?.('Приглашение уже недоступно. Откройте вкладку «Приглашения» в разделе «Друзья».');}
 };
 const pollPrivateInvites=async()=>{
- if(invitePollBusy||D.hidden||!isFriendsRuntimeActive()||!_core?.isReady?.()){return;}if(!inviteIsLeader()){clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,5000);return;}
+ if(invitePollBusy||D.hidden||!isFriendsRuntimeActive()||!_core?.isReady?.()){return;}if(!inviteIsLeader()){clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,15000);return;}
  invitePollBusy=true;const started=Date.now();
  try{
    const result=await _core.listGameInvites({cursor:'',revision:inviteRevision});invitePollFailures=0;
@@ -20860,7 +20860,7 @@ const pollPrivateInvites=async()=>{
    }
    traceFriends('invite_poll',{outcome:'ok',durationMs:Date.now()-started,source:'active_tab'});
  }catch(error){invitePollFailures++;traceFriends('invite_poll',{outcome:'error',durationMs:Date.now()-started,source:'active_tab'});}
- finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&isFriendsRuntimeActive())invitePollTimer=setTimeout(pollPrivateInvites,Math.min(15000,invitePollFailures?5000+invitePollFailures*3000:5000));}
+ finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&isFriendsRuntimeActive())invitePollTimer=setTimeout(pollPrivateInvites,Math.min(60000,invitePollFailures?15000+invitePollFailures*5000:30000));}
 };
 const stopPrivateInvitePolling=()=>{clearTimeout(invitePollTimer);invitePollTimer=0;};
 inviteChannel?.addEventListener('message',event=>{const m=event.data;if(!m||m.tab===inviteTabId)return;if(m.type==='show'){if(inviteUi)inviteUi.close();return;} if(m.type==='changed'&&isFriendsRuntimeActive())_ui?.refresh?.();});
@@ -22019,6 +22019,7 @@ const GAME_SIGNALING_SCOPES = Object.freeze({
     'rtc_config',
     'game_draft',
     'game_resume',
+    'game_reset_waiting',
     'room_create',
     'room_join',
     'room_join_token_create',
@@ -27602,6 +27603,7 @@ const correlationKey = () => `cu_${crypto.randomUUID().replace(/-/g, '')}`;
 
 // Persist only known machine codes/categories, never raw server messages or bodies.
 const knownErrorCodes = new Set([
+  'account_game_owned_elsewhere', 'account_game_already_active', 'account_game_slot_required', 'account_game_claim_conflict', 'game_instance_required', 'game_resume_conflict', 'room_closed', 'room_expired', 'ranked_settlement_pending', 'game_reset_confirmation_required', 'private_invite_not_found', 'private_invite_player_busy', 'private_invite_conflict', 'private_invite_not_ready', 'private_invite_slot_missing', 'private_invite_wrong_state', 'private_invite_start_in_progress', 'private_invite_expired', 'private_invite_unavailable', 'private_invite_reminder_cooldown', 'private_invite_already_starting',
   'resource_exhausted', 'overloaded', 'capacity_limit', 'too_many_requests',
   'timeout', 'unavailable', 'network_error', 'aborted', 'unclassified_error',
   'rate_limit_exceeded', 'rate_limit_conflict', 'listen_track_not_catalogued',
@@ -27903,7 +27905,7 @@ const buildDiagnostics = events => {
   const functions = paid.filter(item => item.service === 'cloud_functions');
   const metadataCalls = functions.filter(item => item.serverUsagePresent).length;
   return {
-    meterRevision: 'ru-step3',
+    meterRevision: 'invite-recovery-1',
     errorDetails: [...events].filter(item => !item.suppressed && (item.status >= 400 || item.status === 0) && item.service === 'cloud_functions')
       .sort((a, b) => b.at - a.at).slice(0, 100).map(item => ({
         at: item.at, action: item.action, status: item.status,
@@ -28946,7 +28948,7 @@ export function requestSocialAction(action, data = {}, options = {}) {
     if(tracked) traceFriends('rpc_end',{action,durationMs:performance.now()-start,outcome:result?.ok===false?'rejected':'ok'});
     return result;
   },error=>{
-    if(tracked) traceFriends('rpc_end',{action,durationMs:performance.now()-start,status:error.status,outcome:error.status===429?'backoff':'error'});
+    if(tracked) traceFriends('rpc_end',{action,durationMs:performance.now()-start,status:error.status,code:error.message,outcome:error.status===429?'backoff':'error'});
     throw error;
   });
 };

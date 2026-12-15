@@ -10717,7 +10717,7 @@ const showPrivateInvitePush=async push=>{
  catch{W.NotificationSystem?.warning?.('Приглашение уже недоступно. Откройте вкладку «Приглашения» в разделе «Друзья».');}
 };
 const pollPrivateInvites=async()=>{
- if(invitePollBusy||D.hidden||!isFriendsRuntimeActive()||!_core?.isReady?.()){return;}if(!inviteIsLeader()){clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,5000);return;}
+ if(invitePollBusy||D.hidden||!isFriendsRuntimeActive()||!_core?.isReady?.()){return;}if(!inviteIsLeader()){clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,15000);return;}
  invitePollBusy=true;const started=Date.now();
  try{
    const result=await _core.listGameInvites({cursor:'',revision:inviteRevision});invitePollFailures=0;
@@ -10726,7 +10726,7 @@ const pollPrivateInvites=async()=>{
    }
    traceFriends('invite_poll',{outcome:'ok',durationMs:Date.now()-started,source:'active_tab'});
  }catch(error){invitePollFailures++;traceFriends('invite_poll',{outcome:'error',durationMs:Date.now()-started,source:'active_tab'});}
- finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&isFriendsRuntimeActive())invitePollTimer=setTimeout(pollPrivateInvites,Math.min(15000,invitePollFailures?5000+invitePollFailures*3000:5000));}
+ finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&isFriendsRuntimeActive())invitePollTimer=setTimeout(pollPrivateInvites,Math.min(60000,invitePollFailures?15000+invitePollFailures*5000:30000));}
 };
 const stopPrivateInvitePolling=()=>{clearTimeout(invitePollTimer);invitePollTimer=0;};
 inviteChannel?.addEventListener('message',event=>{const m=event.data;if(!m||m.tab===inviteTabId)return;if(m.type==='show'){if(inviteUi)inviteUi.close();return;} if(m.type==='changed'&&isFriendsRuntimeActive())_ui?.refresh?.();});
@@ -11921,6 +11921,7 @@ const GAME_SIGNALING_SCOPES = Object.freeze({
     'rtc_config',
     'game_draft',
     'game_resume',
+    'game_reset_waiting',
     'room_create',
     'room_join',
     'room_join_token_create',
@@ -19743,6 +19744,7 @@ const correlationKey = () => `cu_${crypto.randomUUID().replace(/-/g, '')}`;
 
 // Persist only known machine codes/categories, never raw server messages or bodies.
 const knownErrorCodes = new Set([
+  'account_game_owned_elsewhere', 'account_game_already_active', 'account_game_slot_required', 'account_game_claim_conflict', 'game_instance_required', 'game_resume_conflict', 'room_closed', 'room_expired', 'ranked_settlement_pending', 'game_reset_confirmation_required', 'private_invite_not_found', 'private_invite_player_busy', 'private_invite_conflict', 'private_invite_not_ready', 'private_invite_slot_missing', 'private_invite_wrong_state', 'private_invite_start_in_progress', 'private_invite_expired', 'private_invite_unavailable', 'private_invite_reminder_cooldown', 'private_invite_already_starting',
   'resource_exhausted', 'overloaded', 'capacity_limit', 'too_many_requests',
   'timeout', 'unavailable', 'network_error', 'aborted', 'unclassified_error',
   'rate_limit_exceeded', 'rate_limit_conflict', 'listen_track_not_catalogued',
@@ -20044,7 +20046,7 @@ const buildDiagnostics = events => {
   const functions = paid.filter(item => item.service === 'cloud_functions');
   const metadataCalls = functions.filter(item => item.serverUsagePresent).length;
   return {
-    meterRevision: 'ru-step3',
+    meterRevision: 'invite-recovery-1',
     errorDetails: [...events].filter(item => !item.suppressed && (item.status >= 400 || item.status === 0) && item.service === 'cloud_functions')
       .sort((a, b) => b.at - a.at).slice(0, 100).map(item => ({
         at: item.at, action: item.action, status: item.status,
@@ -20854,12 +20856,12 @@ window.FavoritesManager = Favorites;
 const rows = [];
 let verbose = false;
 export const traceFriends = (stage, info = {}) => {
-  const row = {at:Date.now(),stage:String(stage).slice(0,60),action:String(info.action || '').slice(0,64),outcome:String(info.outcome || '').slice(0,64),durationMs:Math.round(Number(info.durationMs)||0),source:String(info.source || '').slice(0,64),status:Number(info.status)||0};
+  const row = {at:Date.now(),stage:String(stage).slice(0,60),action:String(info.action || '').slice(0,64),outcome:String(info.outcome || '').slice(0,64),durationMs:Math.round(Number(info.durationMs)||0),source:String(info.source || '').slice(0,64),status:Number(info.status)||0,code:/^(?:private_invite_|account_game_|room_|game_|chat_|crypto_)[a-z0-9_]{1,80}$/.test(String(info.code||''))?String(info.code):''};
   rows.push(row); if(rows.length>500) rows.splice(0,rows.length-500);
   if(verbose) console.debug('[Friends]',row);
   return row;
 };
-export const getFriendsDiagnostics = () => ({version:1,capacity:500,events:rows.map(row=>({...row}))});
+export const getFriendsDiagnostics = () => ({version:2,capacity:500,events:rows.map(row=>({...row}))});
 window.FriendsDiagnostics={snapshot:getFriendsDiagnostics,verbose(value=true){verbose=!!value;},clear(){rows.length=0;}};
 
 //=================================================
@@ -20871,13 +20873,13 @@ export function createInviteCenter({core,onChat=()=>{},onStart=()=>{}}={}){
  let root=null;
  const close=()=>{root?.remove();root=null};
  const show=(invite,role=invite?.role||'recipient')=>{
-  if(!invite?.id)return false;if(!document.getElementById('private-invite-css')){const style=document.createElement('style');style.id='private-invite-css';style.textContent='.vi3-invite-overlay{position:fixed;inset:0;z-index:100010;background:#000a;display:grid;place-items:center;padding:16px}.vi3-invite-card{width:min(430px,100%);background:#20202d;color:#fff;border:1px solid #ffffff22;border-radius:18px;padding:20px;box-sizing:border-box}.vi3-invite-card header{display:flex;gap:12px;align-items:center}.vi3-invite-card header div{flex:1}.vi3-invite-card small{display:block;opacity:.6}.vi3-invite-card button{padding:10px;border:1px solid #ffffff33;border-radius:10px;background:#ffffff11;color:inherit;cursor:pointer}.vi3-invite-actions{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.vi3-invite-card .vf-primary{background:#6550c9}';document.head.append(style);}close();const card=document.createElement('div');card.className='vf-modal-ov vi3-invite-overlay';card.innerHTML=`<section class="vf-modal vi3-invite-card" role="dialog" aria-modal="true"><header><span>🎮</span><div><b>${esc(role==='sender'?invite.toName||'Игрок':invite.fromName||'Друг')}</b><small>${esc(invite.gameId||'Игра')}</small></div><button type="button" data-min aria-label="Свернуть">−</button><button type="button" data-close aria-label="Закрыть">×</button></header><p data-status></p><div class="vi3-invite-actions"></div><button type="button" data-chat>Перейти в чат</button></section>`;document.body.append(card);root=card;
-  const status=card.querySelector('[data-status]'),actions=card.querySelector('.vi3-invite-actions');status.textContent=labels[invite.status]||'Приглашение';
-  const action=(title,op,primary=false)=>{const b=document.createElement('button');b.type='button';b.textContent=title;if(primary)b.classList.add('vf-primary');b.onclick=async()=>{b.disabled=true;try{if(op==='connect'){await onStart({invite});close();return;}if(op==='block'){await core.setGameInviteBlock(invite.role==='sender'?invite.to:invite.from,true);close();return;}const r=await core.respondGameInvite(invite.id,op);if(op==='start'&&r.invite)await onStart(r);else if(r.invite)show(r.invite,role);}catch(e){status.textContent=({private_invite_player_busy:'Игрок уже участвует в другой игре.',private_invite_unavailable:'Приглашение недоступно или заблокировано.',private_invite_expired:'Время приглашения истекло.',private_invite_conflict:'Состояние обновилось в другой вкладке. Обновите список.'}[e.message]||'Не удалось выполнить действие. Повторите попытку.');}finally{b.disabled=false;}};actions.append(b);};
+  if(!invite?.id)return false;if(!document.getElementById('private-invite-css')){const style=document.createElement('style');style.id='private-invite-css';style.textContent='.vi3-invite-overlay{position:fixed;inset:0;z-index:100010;background:#000a;display:grid;place-items:center;padding:16px}.vi3-invite-card{width:min(430px,100%);background:#20202d;color:#fff;border:1px solid #ffffff22;border-radius:18px;padding:20px;box-sizing:border-box}.vi3-invite-card header{display:flex;gap:12px;align-items:center}.vi3-invite-card header div{flex:1;min-width:0;overflow-wrap:anywhere}.vi3-invite-card header{gap:7px}.vi3-invite-card header [data-close]{min-width:34px;width:34px}.vi3-invite-card{max-height:calc(100dvh - 32px);overflow-y:auto}.vi3-invite-card [data-status]{line-height:1.5;font-size:14px}.vi3-invite-card small{display:block;opacity:.6}.vi3-invite-card header button{padding:8px 10px;min-width:70px;font-size:12px;font-weight:800}.vi3-invite-card button{border:1px solid #ffffff33;border-radius:10px;background:#ffffff11;color:inherit;cursor:pointer}.vi3-invite-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;margin:16px 0}.vi3-invite-actions button,.vi3-invite-card [data-chat]{width:100%;min-height:44px;box-sizing:border-box}.vi3-invite-card .vf-primary{background:#6550c9}';document.head.append(style);}close();const card=document.createElement('div');card.className='vf-modal-ov vi3-invite-overlay';card.innerHTML=`<section class="vf-modal vi3-invite-card" role="dialog" aria-modal="true"><header><span>🎮</span><div><b>${esc(role==='sender'?invite.toName||'Игрок':invite.fromName||'Друг')}</b><small>${esc(invite.gameId||'Игра')}</small></div><button type="button" data-min aria-label="Свернуть приглашение">Свернуть</button><button type="button" data-close aria-label="Закрыть">×</button></header><p data-status></p><div class="vi3-invite-actions"></div><button type="button" data-chat>Перейти в чат</button></section>`;document.body.append(card);root=card;
+  const status=card.querySelector('[data-status]'),actions=card.querySelector('.vi3-invite-actions');status.textContent=(invite.status==='pending'?(role==='sender'?'Приглашение отправлено. Друг должен нажать «Играть».':'Вас приглашают в «Войну Сердец». Нажмите «Играть», чтобы подтвердить участие.'):invite.status==='accepted'?(role==='sender'?'Друг согласился. Нажмите «Начать игру».':'Вы согласились. Ожидаем команды «Начать игру» от отправителя.'):invite.status==='ready'?'Оба игрока подтвердили участие. Откройте игру. Если она уже открыта — вернитесь в неё.':labels[invite.status]||'Приглашение');
+  const action=(title,op,primary=false)=>{const b=document.createElement('button');b.type='button';b.textContent=title;if(primary)b.classList.add('vf-primary');b.onclick=async()=>{b.disabled=true;try{if(op==='connect'){await onStart({invite});close();return;}if(op==='block'){await core.setGameInviteBlock(invite.role==='sender'?invite.to:invite.from,true);close();return;}const r=await core.respondGameInvite(invite.id,op);if(op==='start'&&r.invite){close();await onStart(r);}else if(r.invite)show(r.invite,role);}catch(e){status.textContent=({private_invite_player_busy:'Игрок уже участвует в другой игре.',private_invite_unavailable:'Приглашение недоступно или заблокировано.',private_invite_expired:'Время приглашения истекло.',private_invite_conflict:'Состояние обновилось в другой вкладке. Обновите список.'}[e.message]||'Не удалось выполнить действие. Повторите попытку.');}finally{b.disabled=false;}};actions.append(b);};
   if(role==='recipient'&&['pending','deferred'].includes(invite.status)){action('Играть','accept',true);action('Отложить на 10 минут','defer');action('Отклонить','decline');}
-  if(role==='sender'){if(invite.status==='accepted')action('Начать игру','start',true);if(['pending','deferred'].includes(invite.status))action('Напомнить через 5 минут','remind');if(['pending','accepted','deferred'].includes(invite.status))action('Отменить','cancel');}
+  if(role==='sender'){if(invite.status==='accepted')action('Начать игру','start',true);if(['pending','deferred'].includes(invite.status))action('Напомнить другу','remind');if(['pending','accepted','deferred'].includes(invite.status))action('Отменить','cancel');}
   if(invite.status==='ready')action(role==='sender'?'Открыть игру':'Подключиться','connect',true);if(role==='recipient'&&['pending','deferred'].includes(invite.status))action('Заблокировать приглашения','block');
-  card.querySelector('[data-close]').onclick=close;card.querySelector('[data-min]').onclick=close;card.querySelector('[data-chat]').onclick=()=>onChat(role==='sender'?invite.to:invite.from);
+  card.querySelector('[data-close]').onclick=close;card.querySelector('[data-min]').onclick=close;card.querySelector('[data-chat]').onclick=async()=>{close();await onChat(role==='sender'?invite.to:invite.from);};
   traceFriends('invite_modal',{outcome:'shown',source:'private-invite'});return true;
  };
  return {show,close};
@@ -21142,7 +21144,7 @@ export function requestSocialAction(action, data = {}, options = {}) {
     if(tracked) traceFriends('rpc_end',{action,durationMs:performance.now()-start,outcome:result?.ok===false?'rejected':'ok'});
     return result;
   },error=>{
-    if(tracked) traceFriends('rpc_end',{action,durationMs:performance.now()-start,status:error.status,outcome:error.status===429?'backoff':'error'});
+    if(tracked) traceFriends('rpc_end',{action,durationMs:performance.now()-start,status:error.status,code:error.message,outcome:error.status===429?'backoff':'error'});
     throw error;
   });
 };
