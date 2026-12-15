@@ -1,3 +1,4 @@
+import { requestSocialAction } from '../../core/social-session.js';
 import { createGameBridgeHost } from './bridge-host.js';
 const W = window;
 const esc = s => W.Utils?.escapeHtml?.(String(s || '')) || String(s || '');
@@ -61,7 +62,7 @@ const render = ({ cfg, mounted = false } = {}) => {
         <div class="gc-panel-text">${message}</div>
         ${!canEnter ? `<div class="gc-panel-note">${esc(cfg.disabledReason)}</div>` : ''}
         <button class="gc-enter-btn" type="button" data-gc-enter ${canEnter ? '' : 'disabled'}>${mounted ? 'Комната открыта' : buttonText}</button>
-        ${(invite.hasInvite||invite.hasPrivateInvite) && !mounted ? `<button class="gc-enter-btn" type="button" data-gc-decline style="background:transparent; border:1px solid rgba(255,49,89,0.4); color:#ff3159; box-shadow:none; margin-top:8px;">Отклонить</button>` : ''}
+        ${(invite.hasInvite||invite.hasPrivateInvite) && !mounted ? `<button class="gc-enter-btn" type="button" data-gc-decline style="background:transparent; border:1px solid rgba(255,49,89,0.4); color:#ff3159; box-shadow:none; margin-top:8px;">Убрать приглашение</button>` : ''}
         <div class="gc-devline">rev: ${esc(cfg.revision)} · bridge v${Number(cfg.bridgeVersion || 1)}</div>
       </div>
       <div class="gc-frame-wrap" id="gc-frame-wrap" hidden></div>
@@ -70,6 +71,12 @@ const render = ({ cfg, mounted = false } = {}) => {
 export const renderGameCenterHost = async ({ container } = {}) => {
   if (!container) return false;
   const cfg = await loadConfig();
+  const launch=getInviteParams();
+  if(launch.hasPrivateInvite){
+    try{const r=await requestSocialAction('game_invite_get_v2',{inviteId:launch.privateInvite},{userInitiated:true});
+      if(!r.invite||['completed','expired','cancelled','declined'].includes(r.invite.status)){clearGameUrlParams();}
+    }catch(error){if(/not_found|room_closed/.test(error.message))clearGameUrlParams();}
+  }
   try {
     const { shardWallet } = await import('../shards/wallet-service.js');
     await shardWallet.refresh();
@@ -108,7 +115,8 @@ export const renderGameCenterHost = async ({ container } = {}) => {
     const iframe = frameWrap.querySelector('iframe');
     // Сразу стираем параметр из родительского URL, чтобы при обновлении страницы (F5) не отправить дубль-вызов
     if (invite.hasInvite || invite.isSendingInvite || invite.hasPrivateInvite) {
-      clearGameUrlParams();
+      clearGameUrlParams();declineBtn?.remove();
+      const message=container.querySelector('.gc-panel-text');if(message)message.textContent=cfg.message;
     }
     iframe?.addEventListener(
       'load',
@@ -123,6 +131,9 @@ export const renderGameCenterHost = async ({ container } = {}) => {
       config: cfg,
       onState: st => {
         if (st?.state === 'closed_by_game') {
+          clearGameUrlParams();
+          declineBtn?.remove();
+          const message=container.querySelector('.gc-panel-text');if(message)message.textContent=cfg.message;
           bridge?.destroy?.();
           bridge = null;
           try {

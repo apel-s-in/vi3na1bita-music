@@ -237,13 +237,13 @@ let inviteUi=null, inviteCursor='', inviteRevision='', invitePollTimer=0, invite
 const inviteChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('vi3-private-game-invites-v1'):null;
 const inviteTabId=(crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`).slice(0,80);
 const inviteLeaseKey='vi3:private-invite-coordinator:v1';
-const inviteIsLeader=()=>{try{const lease=JSON.parse(localStorage.getItem(inviteLeaseKey)||'null');if(lease?.tab!==inviteTabId&&lease?.until>Date.now())return false;localStorage.setItem(inviteLeaseKey,JSON.stringify({tab:inviteTabId,until:Date.now()+9000}));return true;}catch{return true;}};
+const inviteIsLeader=()=>{try{const lease=JSON.parse(localStorage.getItem(inviteLeaseKey)||'null');if(lease?.tab!==inviteTabId&&lease?.until>Date.now())return false;localStorage.setItem(inviteLeaseKey,JSON.stringify({tab:inviteTabId,until:Date.now()+40000}));return true;}catch{return true;}};
 const inviteBroadcast=(type,data={})=>inviteChannel?.postMessage({type,data,at:Date.now(),tab:inviteTabId});
 const showPrivateInvite=async inv=>{
  if(!inv?.id||!_core?.isReady?.())return false;
  const role=inv.role||(_core.identity?.friendId===inv.from?'sender':'recipient');
  if(!inviteUi){const {createInviteCenter}=await import('../../core/invite-center.js');inviteUi=createInviteCenter({core:_core,onChat:id=>openFriendsChat(id),onStart:result=>startPrivateInvite(result)});}
- inviteUi.show(inv,role);inviteBroadcast('show',{id:inv.id,role});return true;
+ inviteUi.show(inv,role);if(['pending','accepted','starting'].includes(inv.status)){inviteAwaitingResponse=true;clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,3500+Math.random()*1000);}inviteBroadcast('show',{id:inv.id,role});return true;
 };
 const startPrivateInvite=async result=>{
  const inv=result?.invite||result;if(!inv?.id)return false;
@@ -252,22 +252,24 @@ const startPrivateInvite=async result=>{
  W.history.pushState(null,'',url.href);await W.AlbumsManager?.loadAlbum?.(W.APP_CONFIG?.SPECIAL_GAMES_KEY||'__games__');return true;
 };
 const showPrivateInvitePush=async push=>{
- if(!push?.inviteId||shownGameInvites.has(push.inviteId))return;
+ if(!push?.inviteId)return;
  shownGameInvites.add(push.inviteId);if(shownGameInvites.size>200)shownGameInvites.delete(shownGameInvites.values().next().value);
  try{const result=await _core.getGameInvite(push.inviteId);if(result?.invite)await showPrivateInvite(result.invite);}
  catch{W.NotificationSystem?.warning?.('Приглашение уже недоступно. Откройте вкладку «Приглашения» в разделе «Друзья».');}
 };
+let inviteAwaitingResponse=false;
 const pollPrivateInvites=async()=>{
  if(invitePollBusy||D.hidden||!isFriendsRuntimeActive()||!_core?.isReady?.()){return;}if(!inviteIsLeader()){clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,15000);return;}
  invitePollBusy=true;const started=Date.now();
  try{
    const result=await _core.listGameInvites({cursor:'',revision:inviteRevision});invitePollFailures=0;
+   if(result.invites)inviteAwaitingResponse=result.invites.some(x=>['pending','accepted','starting'].includes(x.status)&&Date.now()-Number(x.updatedAt||x.createdAt)<120000);
    if(result.revision&&result.revision!==inviteRevision){inviteRevision=result.revision;inviteBroadcast('changed',{revision:inviteRevision});
     for(const inv of result.invites||[]){if(inviteSeen.get(inv.id)===inv.revision)continue;inviteSeen.set(inv.id,inv.revision);if((inv.role==='recipient'&&inv.status==='pending')||(inv.role==='sender'&&inv.status==='accepted')||inv.status==='ready'){await showPrivateInvite(inv);break;}}
    }
    traceFriends('invite_poll',{outcome:'ok',durationMs:Date.now()-started,source:'active_tab'});
  }catch(error){invitePollFailures++;traceFriends('invite_poll',{outcome:'error',durationMs:Date.now()-started,source:'active_tab'});}
- finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&isFriendsRuntimeActive())invitePollTimer=setTimeout(pollPrivateInvites,Math.min(60000,invitePollFailures?15000+invitePollFailures*5000:30000));}
+ finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&isFriendsRuntimeActive())invitePollTimer=setTimeout(pollPrivateInvites,Math.min(60000,invitePollFailures?15000+invitePollFailures*5000:inviteAwaitingResponse?3500+Math.random()*1000:30000+Math.random()*3000));}
 };
 const stopPrivateInvitePolling=()=>{clearTimeout(invitePollTimer);invitePollTimer=0;};
 inviteChannel?.addEventListener('message',event=>{const m=event.data;if(!m||m.tab===inviteTabId)return;if(m.type==='show'){if(inviteUi)inviteUi.close();return;} if(m.type==='changed'&&isFriendsRuntimeActive())_ui?.refresh?.();});

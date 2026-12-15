@@ -13,7 +13,7 @@ window.addEventListener('pagehide', persistGameEvents);
 let gameDropped = 0;
 let gameRateAt = 0;
 let gameRateCount = 0;
-const gameStages = new Set(['rpc_result', 'rpc_send', 'network_status', 'host_rpc', 'host_ready', 'host_save', 'lifecycle', 'signal_policy', 'recovery']);
+const gameStages = new Set(['rpc_queue','rpc_result', 'rpc_send', 'network_status', 'host_rpc', 'host_ready', 'host_save', 'lifecycle', 'signal_policy', 'recovery']);
 export const recordGameDiagnostic = input => {
   if (!input || !gameStages.has(input.stage)) return;
   const at = Date.now();
@@ -630,6 +630,28 @@ const egressCost = rows => rows.reduce((sum, row) => {
   return sum;
 }, 0);
 
+const USAGE_GROUPS={music:'Музыка',statistics:'Статистика',achievements:'Достижения',games:'Игры',messages:'Сообщения и звонки',backup:'Бэкап',social:'Друзья и уведомления',account:'Аккаунт и кошелёк',resources:'Ресурсы приложения',other:'Прочее'};
+export const classifyCloudUsage = row => {
+  const a=String(row.action||'');
+  if(/^backup[:_]/.test(a))return 'backup';
+  if(/^(game_|room_|signal_|ranked_|lan_|nearby_game|leaderboard_)/.test(a))return 'games';
+  if(/^(chat_|voice_|crypto_|rtc_config)/.test(a))return 'messages';
+  if(/^(achievement_|loyalty_|pwa_|sleep_timer)/.test(a))return 'achievements';
+  if(/^(listen_|logical_listen|playback_|favorite_|music_)/.test(a)||row.service==='object_storage_media')return 'music';
+  if(/^(stat|analytics)/.test(a))return 'statistics';
+  if(/^(friend|presence_|push_|webpush_|nearby_friend)/.test(a))return 'social';
+  if(/^(social_session|account_|profile_|wallet_|timezone_)/.test(a))return 'account';
+  if(a==='RESOURCE'||row.service==='object_storage')return 'resources';
+  return 'other';
+};
+const usageCategories = rows => {
+  const groups=Object.entries(USAGE_GROUPS).map(([id,label])=>({id,label,calls:0,queryCount:0,errors:0,observedCostRub:0,projected10000Rub:0,actions:[]}));
+  for(const row of rows){const g=groups.find(g=>g.id===classifyCloudUsage(row));g.calls+=number(row.calls);g.queryCount+=number(row.queryCount);g.errors+=number(row.errors);
+    g.observedCostRub+=operationCost(row)+egressCost([row])+number(row.internalWebPushCalls)*number(rates().functionMillion)/1e6;
+    g.actions.push({action:row.action,calls:row.calls,queryCount:row.queryCount});}
+  const total=groups.reduce((s,g)=>s+g.observedCostRub,0);
+  return groups.map(g=>({...g,projected10000Rub:g.observedCostRub*10000,costSharePct:total?100*g.observedCostRub/total:0}));
+};
 export const getCloudUsageSnapshot = () => {
   const changed = pruneState();
   if (changed) saveState();
@@ -651,6 +673,7 @@ export const getCloudUsageSnapshot = () => {
     observedUntilAt: Date.now(),
     updatedAt: state.updatedAt,
     rows,
+    categories:usageCategories(rows),
     suppressedRows,
     recent: events,
     totals: {

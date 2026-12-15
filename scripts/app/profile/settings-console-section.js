@@ -62,6 +62,11 @@ export const bindConsoleSettingsSection = root => {
         <span>Проекция на 10 000 пользователей за то же окно с таким же поведением</span>
         <strong>${rub(snapshot.totals.projected10000Rub)}</strong>
       </div>
+      <details class="cloud-console-unknown" open><summary>По разделам · оценка на 10 000 пользователей</summary>
+        <div style="overflow-x:auto"><table><thead><tr><th>Раздел</th><th>₽ / 10 000</th><th>Доля цены</th><th>Вызовы</th><th>YDB query</th></tr></thead><tbody>
+          ${(snapshot.categories||[]).map(g=>`<tr><td>${esc(g.label)}</td><td>${rub(g.projected10000Rub)}</td><td>${g.costSharePct.toFixed(1)}%</td><td>${g.calls}</td><td>${g.queryCount}</td></tr>`).join('')}
+        </tbody></table></div><small>Одинаковое окно наблюдения и поведение. Стоимость YDB RU сюда не входит. Общие аккаунтные вызовы показаны отдельно; назначение статических ресурсов может быть неизвестно.</small>
+      </details>
       <div class="cloud-console-note">Тарифы унаследованы и не подтверждены. Не включены YDB RU, вычисления функции, хранение, логи и часть внешнего трафика. Внешних обращений без цены: <b>${snapshot.totals.unpricedCalls}</b>. Экстраполяция не означает суточный или месячный счёт.</div>
       <div class="cloud-console-note">Скользящее окно: <b>${esc(from)}</b> — <b>${esc(until)}</b>. Всё старше 24 часов удаляется автоматически. Request/response body, OAuth token, social session, идентификаторы аккаунта и UID треков не сохраняются.</div>
       ${snapshot.diagnostics.truncated ? '<div class="cloud-console-note cloud-console-note--warn">Журнал достиг лимита 5000 событий. Агрегаты отражают только сохранённую часть суток; это само по себе может быть признаком request storm.</div>' : ''}
