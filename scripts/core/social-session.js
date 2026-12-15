@@ -255,7 +255,7 @@ export function requestSocialAction(action, data = {}, options = {}) {
     if(tracked) traceFriends('rpc_end',{action,durationMs:performance.now()-start,outcome:result?.ok===false?'rejected':'ok'});
     return result;
   },error=>{
-    if(tracked) traceFriends('rpc_end',{action,durationMs:performance.now()-start,status:error.status,outcome:error.status===429?'backoff':'error'});
+    if(tracked) traceFriends('rpc_end',{action,durationMs:performance.now()-start,status:error.status,code:error.message,outcome:error.status===429?'backoff':'error'});
     throw error;
   });
 };

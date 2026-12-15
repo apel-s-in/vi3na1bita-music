@@ -258,7 +258,7 @@ const showPrivateInvitePush=async push=>{
  catch{W.NotificationSystem?.warning?.('Приглашение уже недоступно. Откройте вкладку «Приглашения» в разделе «Друзья».');}
 };
 const pollPrivateInvites=async()=>{
- if(invitePollBusy||D.hidden||!isFriendsRuntimeActive()||!_core?.isReady?.()){return;}if(!inviteIsLeader()){clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,5000);return;}
+ if(invitePollBusy||D.hidden||!isFriendsRuntimeActive()||!_core?.isReady?.()){return;}if(!inviteIsLeader()){clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,15000);return;}
  invitePollBusy=true;const started=Date.now();
  try{
    const result=await _core.listGameInvites({cursor:'',revision:inviteRevision});invitePollFailures=0;
@@ -267,7 +267,7 @@ const pollPrivateInvites=async()=>{
    }
    traceFriends('invite_poll',{outcome:'ok',durationMs:Date.now()-started,source:'active_tab'});
  }catch(error){invitePollFailures++;traceFriends('invite_poll',{outcome:'error',durationMs:Date.now()-started,source:'active_tab'});}
- finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&isFriendsRuntimeActive())invitePollTimer=setTimeout(pollPrivateInvites,Math.min(15000,invitePollFailures?5000+invitePollFailures*3000:5000));}
+ finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&isFriendsRuntimeActive())invitePollTimer=setTimeout(pollPrivateInvites,Math.min(60000,invitePollFailures?15000+invitePollFailures*5000:30000));}
 };
 const stopPrivateInvitePolling=()=>{clearTimeout(invitePollTimer);invitePollTimer=0;};
 inviteChannel?.addEventListener('message',event=>{const m=event.data;if(!m||m.tab===inviteTabId)return;if(m.type==='show'){if(inviteUi)inviteUi.close();return;} if(m.type==='changed'&&isFriendsRuntimeActive())_ui?.refresh?.();});

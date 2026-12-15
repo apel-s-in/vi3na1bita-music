@@ -115,6 +115,7 @@ const correlationKey = () => `cu_${crypto.randomUUID().replace(/-/g, '')}`;
 
 // Persist only known machine codes/categories, never raw server messages or bodies.
 const knownErrorCodes = new Set([
+  'account_game_owned_elsewhere', 'account_game_already_active', 'account_game_slot_required', 'account_game_claim_conflict', 'game_instance_required', 'game_resume_conflict', 'room_closed', 'room_expired', 'ranked_settlement_pending', 'game_reset_confirmation_required', 'private_invite_not_found', 'private_invite_player_busy', 'private_invite_conflict', 'private_invite_not_ready', 'private_invite_slot_missing', 'private_invite_wrong_state', 'private_invite_start_in_progress', 'private_invite_expired', 'private_invite_unavailable', 'private_invite_reminder_cooldown', 'private_invite_already_starting',
   'resource_exhausted', 'overloaded', 'capacity_limit', 'too_many_requests',
   'timeout', 'unavailable', 'network_error', 'aborted', 'unclassified_error',
   'rate_limit_exceeded', 'rate_limit_conflict', 'listen_track_not_catalogued',
@@ -416,7 +417,7 @@ const buildDiagnostics = events => {
   const functions = paid.filter(item => item.service === 'cloud_functions');
   const metadataCalls = functions.filter(item => item.serverUsagePresent).length;
   return {
-    meterRevision: 'ru-step3',
+    meterRevision: 'invite-recovery-1',
     errorDetails: [...events].filter(item => !item.suppressed && (item.status >= 400 || item.status === 0) && item.service === 'cloud_functions')
       .sort((a, b) => b.at - a.at).slice(0, 100).map(item => ({
         at: item.at, action: item.action, status: item.status,

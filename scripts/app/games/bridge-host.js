@@ -27,6 +27,7 @@ const GAME_SIGNALING_SCOPES = Object.freeze({
     'rtc_config',
     'game_draft',
     'game_resume',
+    'game_reset_waiting',
     'room_create',
     'room_join',
     'room_join_token_create',
