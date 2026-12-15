@@ -2058,6 +2058,21 @@ async function actionGameInviteSweep(event, body) {
   }
   return {ok:true,closed};
 }
+async function actionGameResetWaiting(event, body) {
+  const {playerId} = await requirePlayer(event, body);
+  if (body.confirm !== true) throw rankedRpsError('game_reset_confirmation_required');
+  const slot = await kvGet(`activeGame:${playerId}`), active = payload(slot);
+  if (!slot) return {ok:true,cleared:false};
+  const row = await kvGet(`room:${active.roomId}`), room = payload(row);
+  if (room.rankedMatchId || active.draft?.ranked?.matchId) throw rankedRpsError('ranked_settlement_pending');
+  if (row && !isRoomViewer(room,playerId)) throw new Error('room_forbidden');
+  if (row && room.status !== 'closed') {
+    if (!await kvCompareAndPut({row,type:'room',owner:room.hostPlayerId,expiresAt:now()+86400000,
+      data:{...room,status:'closed',closedAt:now(),updatedAt:now(),closeReason:'user_reset_waiting'}})) throw rankedRpsError('room_close_conflict');
+  }
+  await Promise.all([...new Set([playerId,room.hostPlayerId,room.guestPlayerId,room.invitedPlayerId].filter(Boolean))].map(p=>releaseAccountGame(p,active.roomId)));
+  return {ok:true,cleared:true};
+}
 async function actionGameDraft(event, body) {
   const {playerId}=await requirePlayer(event,body);
   const slot=await kvGet(`activeGame:${playerId}`); const active=payload(slot);
@@ -7744,6 +7759,7 @@ const ACTIONS = {
   friend_invite_create: actionFriendInviteCreate,
   friend_invite_get: actionFriendInviteGet,
   friend_invite_accept: actionFriendInviteAccept,
+  game_reset_waiting: actionGameResetWaiting,
   game_draft: actionGameDraft,
   game_resume: actionGameResume,
   game_invite_decline: actionGameInviteDecline,
@@ -7937,6 +7953,7 @@ const handleRequest = async event => {
     const msg = safe(e?.message || 'server_error');
     let status = num(e?.httpStatus);
     if (!status && /^private_invite_/.test(msg)) status = /wrong_role|unavailable/.test(msg) ? 403 : /not_found/.test(msg) ? 404 : 409;
+    if (!status && /^(account_game_|private_invite_|game_resume_|game_draft_|room_closed|ranked_settlement_pending)/.test(msg)) status = /forbidden|wrong_role/.test(msg) ? 403 : 409;
     if (!status) {
       if (/RESOURCE_EXHAUSTED|resource_exhausted|Too many|overload|rate_limit/i.test(msg)) {
         status = 429;

@@ -5,4 +5,3 @@ const started = match => !!(match?.rps?.firstPlayerId || Number(match?.battleSta
 const idleExpired = (value, at) => deadline(value) > 0 && at >= deadline(value);
 const preparationExpired = (match, at) => !started(match) && idleExpired(match, at);
 module.exports = { PREPARATION_MS, deadline, started, idleExpired, preparationExpired };
-

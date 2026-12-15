@@ -39,7 +39,7 @@ module.exports = function privateInvites(d) {
   async function list(event,body){const {playerId:p}=await requirePlayer(event,body),prefix=`piIndex:${p}:`;
     const cursor=safe(body.cursor);if(cursor&&!cursor.startsWith(prefix))throw new Error('private_invite_cursor_invalid');
     const rows=await kvPrefixOrdered(prefix,50,cursor), ids=rows.map(r=>payload(r).id), records=await kvGetBatch(ids.map(key));
-    const invites=[];for(const id of ids){const row=records.get(key(id));let v=payload(row);if(!row||!v.id||![v.from,v.to].includes(p))continue;if(v.status==='ready'&&Number(v.connectUntil||0)<=now()){try{v=await save(row,{...v,status:'expired'});await Promise.all([release(v.from,v.id),release(v.to,v.id)]);}catch{v=payload(await kvGet(key(id)));}}else if(!terminal.has(v.status)&&v.expiresAt<=now()){try{v=await save(row,{...v,status:'expired'});await Promise.all([release(v.from,v.id),release(v.to,v.id)]);}catch{v=payload(await kvGet(key(id)));}}invites.push(view(v,p));}
+    const invites=[];for(const id of ids){const row=records.get(key(id));let v=payload(row);if(!row||!v.id||![v.from,v.to].includes(p))continue;if(v.roomId && ['ready','expired'].includes(v.status)){const roomRow=await kvGet(`room:${v.roomId}`),room=payload(roomRow);const live=roomRow&&room.status!=='closed'&&(room.guestPlayerId||Number(v.connectUntil||0)>now());const next=live?'ready':'expired';if(v.status!==next){try{v=await save(row,{...v,status:next});}catch{v=payload(await kvGet(key(id)));}}if(!live)await Promise.all([release(v.from,v.id),release(v.to,v.id)]);}else if(!terminal.has(v.status)&&v.expiresAt<=now()){try{v=await save(row,{...v,status:'expired'});await Promise.all([release(v.from,v.id),release(v.to,v.id)]);}catch{v=payload(await kvGet(key(id)));}}invites.push(view(v,p));}
     const revision=hash(JSON.stringify(invites));return {ok:true,unchanged:body.revision===revision,revision,invites:body.revision===revision?undefined:invites,cursor:rows.length===50?rows[rows.length-1].pk:'',serverNow:now()};
   }
   async function cleanupRoom(v){if(!v.roomId)return;const row=await kvGet(`room:${v.roomId}`),room=payload(row);if(!row||room.rankedMatchId||room.guestPlayerId)return;
@@ -67,7 +67,7 @@ module.exports = function privateInvites(d) {
     if(op==='accept'){
       if(p!==v.to)throw new Error('private_invite_wrong_role');if(v.status==='accepted')return {ok:true,invite:view(v,p)};
       if(!['pending','deferred'].includes(v.status))throw new Error('private_invite_wrong_state');
-      const active=payload(await kvGet(`activeGame:${p}`));if(active.roomId)throw new Error('private_invite_player_busy');
+      const active=payload(await kvGet(`activeGame:${p}`));if(active.roomId){const activeRoom=await kvGet(`room:${active.roomId}`);if((activeRoom&&payload(activeRoom).status!=='closed')||active.draft?.ranked?.matchId)throw new Error('private_invite_player_busy');}
       await reserve(p,v.id,v.expiresAt);
       try{v=await save(row,{...v,status:'accepted',acceptedAt:now()});}catch(e){const latestRow=await kvGet(key(v.id)),latest=payload(latestRow);if(['accepted','starting','ready'].includes(latest.status))return {ok:true,invite:view(latest,p)};await release(p,v.id);throw e;}
       await notify(v,v.from,'Друг готов играть. Подтвердите начало игры');return {ok:true,invite:view(v,p)};
@@ -90,12 +90,13 @@ module.exports = function privateInvites(d) {
     throw new Error('private_invite_response_invalid');
   }
   async function connect(event,body){const {playerId:p}=await requirePlayer(event,body);const {v}=await read(body.inviteId,p);
-    if(v.status!=='ready'||(v.connectUntil||v.expiresAt)<=now())throw new Error('private_invite_not_ready');
+    if(!['ready','expired'].includes(v.status))throw new Error('private_invite_not_ready');
     if(await blocked(v.from,v.to))throw new Error('private_invite_unavailable');
     const rr=await kvGet(`room:${v.roomId}`),room=payload(rr);if(!rr||room.status==='closed')throw new Error('room_closed');
+    if(!room.guestPlayerId && (v.connectUntil||v.expiresAt)<=now())throw new Error('private_invite_not_ready');
     const row=await kvGet(`activeGame:${p}`),active=payload(row),instance=sanitizeId(body.instanceId,120);if(!instance)throw new Error('game_instance_required');
     if(!row||active.roomId!==v.roomId)throw new Error('private_invite_slot_missing');
-    if(active.instanceId!==instance){if(active.instanceId!==`private:${v.id}`)throw new Error('account_game_owned_elsewhere');if(!await kvCompareAndPut({row,type:'activeGame',owner:p,data:{...active,instanceId:instance}}))throw new Error('private_invite_conflict');}
+    if(active.instanceId!==instance){if(active.instanceId!==`private:${v.id}` && body.resume!==true)throw new Error('account_game_owned_elsewhere');if(!await kvCompareAndPut({row,type:'activeGame',owner:p,data:{...active,instanceId:instance}}))throw new Error('private_invite_conflict');}
     await release(p,v.id);
     return {ok:true,role:p===v.from?'host':'guest',roomId:v.roomId,roomSecret:v.roomSecret,hostPeerId:v.hostPeerId,guestPeerId:v.guestPeerId};
   }
