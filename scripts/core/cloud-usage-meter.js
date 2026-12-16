@@ -1,3 +1,4 @@
+import { getYdbServerCosts } from './ydb-server-cost-import.js';
 import { getBattleJournal } from './battle-journal.js';
 import { getFriendsDiagnostics } from './friends-diagnostics.js';
 const gameSafeCodes = new Set(["ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
@@ -225,6 +226,12 @@ window.addEventListener('pagehide', () => {
 }, { once: true });
 
 const normalizeServerUsage = raw => ({
+  ydbConsumedRu: raw?.ydbConsumedRu != null && Number.isFinite(Number(raw.ydbConsumedRu)) && Number(raw.ydbConsumedRu) >= 0 ? Number(raw.ydbConsumedRu) : null,
+  ydbRuAttempts: Math.floor(number(raw?.ydbRuAttempts)),
+  ydbRuReportedAttempts: Math.floor(number(raw?.ydbRuReportedAttempts)),
+  ydbRuComplete: raw?.ydbRuComplete === true,
+  ydbQueryOverflow: raw?.ydbQueryOverflow === true,
+  ydbQueries: (Array.isArray(raw?.ydbQueries) ? raw.ydbQueries : []).slice(0,32).filter(q=>/^[a-f0-9]{16}$/.test(q?.fingerprint || '')).map(q=>({fingerprint:q.fingerprint, family:/^[A-Za-z]{1,32}$/.test(q.family||'')?q.family:'other', attempts:Math.floor(number(q.attempts)), reported:Math.floor(number(q.reported)), consumedRu:number(q.consumedRu), durationMs:number(q.durationMs), errors:Math.floor(number(q.errors)), rowsRead:number(q.rowsRead)})),
   queryDurationMs: number(raw?.queryDurationMs),
   maxQueryDurationMs: number(raw?.maxQueryDurationMs),
   failureSource: ['ydb_resource_exhausted','ydb_query_error'].includes(raw?.failureSource) ? raw.failureSource : '',
@@ -295,6 +302,8 @@ const aggregateEvents = events => {
       exactCalls: 0,
       estimatedCalls: 0,
       queryCount: 0,
+      ydbConsumedRu: 0, ydbRuAttempts: 0, ydbRuReportedAttempts: 0,
+      ydbRuMissingQueries: 0, ydbQueries: [],
       casAttempts: 0,
       casConflicts: 0,
       internalWebPushCalls: 0,
@@ -327,6 +336,16 @@ const aggregateEvents = events => {
     row.exactCalls += item.exact ? 1 : 0;
     row.estimatedCalls += item.estimated ? 1 : 0;
     row.queryCount += number(item.serverUsage?.queryCount);
+    row.ydbConsumedRu += number(item.serverUsage?.ydbConsumedRu);
+    row.ydbRuAttempts += number(item.serverUsage?.ydbRuAttempts);
+    row.ydbRuReportedAttempts += number(item.serverUsage?.ydbRuReportedAttempts);
+    const expected = Math.max(number(item.serverUsage?.queryCount), number(item.serverUsage?.ydbRuAttempts));
+    row.ydbRuMissingQueries += Math.max(0, expected - number(item.serverUsage?.ydbRuReportedAttempts));
+    for (const q of item.serverUsage?.ydbQueries || []) {
+      let target = row.ydbQueries.find(value => value.fingerprint === q.fingerprint);
+      if (!target && row.ydbQueries.length < 32) { target={fingerprint:q.fingerprint,family:q.family,attempts:0,reported:0,consumedRu:0,errors:0,durationMs:0,rowsRead:0}; row.ydbQueries.push(target); }
+      if(target) for(const key of ['attempts','reported','consumedRu','errors','durationMs','rowsRead']) target[key]+=number(q[key]);
+    }
     row.casAttempts += number(item.serverUsage?.casAttempts);
     row.casConflicts += number(item.serverUsage?.casConflicts);
     row.internalWebPushCalls += number(item.serverUsage?.internalWebPushCalls);
@@ -611,9 +630,12 @@ export const recordYandexStorageResponse = ({ url, method = 'GET', response, res
 };
 
 // These inherited rates are a scenario, NOT verified current tariffs or an invoice.
-const defaultRates = { functionMillion: 18.97, storageGet10000: 0.46,
+const defaultRates = { ydbMillionRu: 24.64, functionMillion: 18.97, storageGet10000: 0.46,
   storageWrite1000: 0.5692, storageEgressGiB: 1.67994, functionEgressGiB: 1.42 };
 const rates = () => ({ ...defaultRates, ...(window.APP_CONFIG?.CLOUD_USAGE_RATES || {}) });
+// Marginal RU price derived from the supplied 2026-12-16 billing export.
+// Free tier belongs to the whole billing account, never to one browser/device.
+const ydbCost = row => number(row.ydbConsumedRu) * number(rates().ydbMillionRu) / 1e6;
 const operationCost = row => {
   if (row.suppressed || row.cached) return 0;
   const rate = rates();
@@ -649,7 +671,7 @@ export const classifyCloudUsage = row => {
 const usageCategories = rows => {
   const groups=Object.entries(USAGE_GROUPS).map(([id,label])=>({id,label,calls:0,queryCount:0,errors:0,observedCostRub:0,projected10000Rub:0,actions:[]}));
   for(const row of rows){const g=groups.find(g=>g.id===classifyCloudUsage(row));g.calls+=number(row.calls);g.queryCount+=number(row.queryCount);g.errors+=number(row.errors);
-    g.observedCostRub+=operationCost(row)+egressCost([row])+number(row.internalWebPushCalls)*number(rates().functionMillion)/1e6;
+    g.observedCostRub+=ydbCost(row)+operationCost(row)+egressCost([row])+number(row.internalWebPushCalls)*number(rates().functionMillion)/1e6;
     g.actions.push({action:row.action,calls:row.calls,queryCount:row.queryCount});}
   const total=groups.reduce((s,g)=>s+g.observedCostRub,0);
   return groups.map(g=>({...g,projected10000Rub:g.observedCostRub*10000,costSharePct:total?100*g.observedCostRub/total:0}));
@@ -663,19 +685,28 @@ export const getCloudUsageSnapshot = () => {
   const suppressedRows = allRows.filter(row => row.suppressed);
   const directCost = rows.reduce((sum, row) => sum + operationCost(row), 0);
   const internalInvocationCost = rows.reduce((sum, row) => sum + number(row.internalWebPushCalls), 0) * number(rates().functionMillion) / 1e6;
-  const observedCost = directCost + internalInvocationCost + egressCost(rows);
-  const observedFromAt = events.length ? Math.max(Date.now() - WINDOW_MS, events[events.length - 1].at) : Date.now();
+  const measuredYdbRu = rows.reduce((sum,row)=>sum+number(row.ydbConsumedRu),0);
+  const measuredYdbCost = rows.reduce((sum,row)=>sum+ydbCost(row),0);
+  const missingYdbQueries = rows.reduce((sum,row)=>sum+number(row.ydbRuMissingQueries),0);
+  const observedCost = directCost + internalInvocationCost + egressCost(rows) + measuredYdbCost;
+  const observedFromAt = events.length ? Math.min(...events.map(e=>e.at)) : Date.now();
+  const observedUntilAt = Date.now();
   return {
     version: VERSION,
     costModel: { kind: 'partial_scenario_not_invoice', users: 10000, verified: false,
-      rates: rates(), rateOrigin: 'legacy_unverified_or_APP_CONFIG_override',
-      excludes: ['YDB RU', 'function compute/memory/billing rounding', 'logging', 'storage capacity', 'Cloud.ru tariffs', 'unobserved server traffic', 'free tiers and discounts', 'unseen worker/P2P traffic'] },
+      rates: rates(), rateOrigin: 'YDB=24.64_RUB_per_million_RU_from_2026-12-16_export;_other_rates_legacy_scenario_or_override',
+      ydbFreeTierPolicy: 'marginal_cost_before_account_wide_free_tier',
+      missingRuPolicy: 'unknown_not_zero_not_upper_bound',
+      rounding: 'ceil_for_display_only',
+      excludes: ['unreported YDB RU and background server invocations', 'function compute/memory/billing rounding', 'logging', 'storage capacity', 'Cloud.ru tariffs', 'unobserved server traffic', 'free tiers and discounts', 'unseen worker/P2P traffic'] },
     windowMs: WINDOW_MS,
     observedFromAt,
-    observedUntilAt: Date.now(),
+    observedUntilAt,
+    observedWindowMs: Math.max(0,observedUntilAt-observedFromAt),
     updatedAt: state.updatedAt,
     rows,
     categories:usageCategories(rows),
+    importedServerCosts:getYdbServerCosts(),
     suppressedRows,
     recent: events,
     totals: {
@@ -701,13 +732,19 @@ export const getCloudUsageSnapshot = () => {
       redirects: rows.reduce((sum, row) => sum + row.redirects, 0),
       serverDurationMs: rows.reduce((sum, row) => sum + row.serverDurationMs, 0),
       serverUsageCalls: rows.reduce((sum, row) => sum + row.serverUsageCalls, 0),
+      ydbConsumedRu: measuredYdbRu,
+      ydbCostRub: measuredYdbCost,
+      ydbRuMissingQueries: missingYdbQueries,
+      ydbRuAttempts: rows.reduce((sum,row)=>sum+number(row.ydbRuAttempts),0),
+      ydbRuReportedAttempts: rows.reduce((sum,row)=>sum+number(row.ydbRuReportedAttempts),0),
       observedCostRub: observedCost,
       projected10000Rub: observedCost * 10000,
       unpricedCalls: rows.filter(row => !row.cached && !['cloud_functions', 'object_storage', 'object_storage_media'].includes(row.service)).reduce((n, row) => n + row.calls, 0)
     },
     diagnostics: buildDiagnostics(events),
     unknown: [
-      'YDB Request Units: queryCount не является RU',
+      'Неполученные YDB RU неизвестны; queryCount не переводится в RU',
+      'Серверные таймеры не видны браузеру; ydb_cost и game_invite_sweep анализируются отдельно',
       'durationMs — wall time функции, а не официальный execution billing',
       'cold starts и округление Cloud Functions',
       'Cloud Logging bytes',

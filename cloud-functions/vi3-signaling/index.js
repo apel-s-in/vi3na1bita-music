@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const roomLifecycle = require('./room-lifecycle.js');
 const { AsyncLocalStorage } = require('async_hooks');
 const ydbMod = require('ydb-sdk');
+const { createCostState, snapshotCost, executeMeasured } = require('./ydb-cost-meter.js');
 const YDB_METADATA_AUTH_MODULE = '@yandex-cloud/nodejs-sdk/dist/token-service/metadata-token-service';
 const ydbMetadataAuthAvailable = (() => {
   try {
@@ -216,6 +217,7 @@ function attachUsage(body) {
     maxQueryDurationMs: context.maxQueryDurationMs || 0,
     failureSource: context.failureSource || '',
     queryCount: context.queryCount,
+    ...snapshotCost(context.ydbCost),
     casAttempts: context.casAttempts,
     casConflicts: context.casConflicts,
     internalWebPushCalls: context.internalWebPushCalls,
@@ -452,7 +454,11 @@ async function query(sql, params = {}) {
   const driver = await getYdb();
   const started = now();
   try {
-    return await driver.tableClient.withSession(async session => session.executeQuery(sql, params));
+    return await driver.tableClient.withSession(async session => executeMeasured({
+      session, sdk: ydbMod, sql, params,
+      state: usage ? (usage.ydbCost ||= createCostState()) : createCostState(),
+      collectStats: process.env.YDB_COST_QUERY_STATS === '1'
+    }));
   } catch (error) {
     if (usage) usage.failureSource = /RESOURCE_EXHAUSTED|ResourceExhausted/i.test(safe(error?.message)) ? 'ydb_resource_exhausted' : 'ydb_query_error';
     throw error;
@@ -2017,7 +2023,7 @@ async function endWaitingInvite(roomId, reason, actor = '') {
     if (room.privateInviteId && room.invitedPlayerId) await releaseAccountGame(room.invitedPlayerId,roomId);
     if (room.invitedPlayerId) await notifyGameEnded(closed,reason);
     await kvDelete(`gameInviteDue:${roomId}`);
-    return {ok:true,closed:true};
+    return {ok:true,closed:true,dueDeleted:true};
   }
   throw rankedRpsError('room_close_conflict');
 }
@@ -2053,7 +2059,7 @@ async function actionGameInviteSweep(event, body) {
     const due=payload(row);
     if (num(due.expiresAt)>now()) continue;
     const result=await endWaitingInvite(due.roomId,'expired');
-    if(result.closed) { closed++; await kvDelete(row.pk); }
+    if(result.closed) { closed++; if(!result.dueDeleted) await kvDelete(row.pk); }
     else if(result.reason==='invitation_already_accepted') await kvDelete(row.pk);
   }
   return {ok:true,closed};
@@ -7914,6 +7920,12 @@ const handleRequest = async event => {
   if (method === 'OPTIONS') return { statusCode: 200, headers: corsHeaders(event), body: '' };
   const body = parseBody(event);
   const action = safe(body.action || body.mode || event.queryStringParameters?.action || event.queryStringParameters?.mode || 'ping');
+  const usage = currentUsage();
+  if (usage) {
+    usage.action = /^[a-zA-Z0-9_:-]{1,100}$/.test(action) ? action : 'unknown';
+    const trace = safe(headerValue(event, 'x-vi3-correlation'));
+    usage.correlationKey = /^cu_[a-f0-9]{32}$/.test(trace) ? trace : '';
+  }
   try {
     if (action === 'ping') {
       return reply(event, 200, {
@@ -8032,9 +8044,23 @@ const handleRequest = async event => {
 };
 
 exports.handler = event => usageStorage.run({
-  startedAt: now(),
-  queryCount: 0,
-  casAttempts: 0,
-  casConflicts: 0,
-  internalWebPushCalls: 0
-}, () => handleRequest(event));
+  startedAt: now(), queryCount: 0, casAttempts: 0, casConflicts: 0,
+  internalWebPushCalls: 0, ydbCost: createCostState()
+}, async () => {
+  let result;
+  try { result = await handleRequest(event); return result; }
+  finally {
+    // No network or DB work here. Exactly one small cost record per invocation.
+    // Set YDB_COST_LOG=0 to disable; response RU fields remain available.
+    const ctx = currentUsage();
+    if (process.env.YDB_COST_LOG !== '0' && ctx?.queryCount) {
+      try { console.info(JSON.stringify({
+        event: 'ydb_cost', revision: '20261216-ru-1', action: ctx.action,
+        correlationKey: ctx.correlationKey || '',
+        background: ctx.action === 'game_invite_sweep',
+        status: result?.statusCode || 500, queryCount: ctx.queryCount,
+        durationMs: Math.max(0, now() - ctx.startedAt), ...snapshotCost(ctx.ydbCost)
+      })); } catch {} // logging must not change the result
+    }
+  }
+});

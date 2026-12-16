@@ -1,8 +1,9 @@
+import { importYdbServerCosts, getYdbServerCosts, clearYdbServerCosts } from '../../core/ydb-server-cost-import.js';
 import { clearGameDiagnostics, getGameDiagnostics, copyCloudUsageReport, downloadCloudUsageReport, getCloudUsageSnapshot, resetCloudUsage } from '../../core/cloud-usage-meter.js';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const bytes = value => window.Utils?.fmt?.bytes?.(Number(value || 0)) || `${Number(value || 0)} B`;
-const rub = value => `${Number(value || 0).toLocaleString('ru-RU', { minimumFractionDigits: 6, maximumFractionDigits: 6 })} ₽`;
+const rub = value => value == null || !Number.isFinite(Number(value)) ? 'неизвестно' : `${(Math.ceil(Math.max(0,Number(value))*1e6)/1e6).toLocaleString('ru-RU', { minimumFractionDigits: 6, maximumFractionDigits: 6 })} ₽`;
 
 const renderFindings = rows => rows.length
   ? rows.map(item => `<li><b>${esc(item.action || item.code)}</b> · ${esc(item.message)}</li>`).join('')
@@ -57,17 +58,38 @@ export const bindConsoleSettingsSection = root => {
         <div><small>Обрезано событий</small><b>${snapshot.diagnostics.droppedEvents}</b></div>
       </div>
       <div class="cloud-console-cost">
-        <span>Частичная оценка по сценарию тарифов — не счёт</span>
+        <span>Измеренные YDB RU + частичный сценарий других услуг; до бесплатных пакетов, округление вверх</span>
         <b>${rub(snapshot.totals.observedCostRub)}</b>
         <span>Проекция на 10 000 пользователей за то же окно с таким же поведением</span>
         <strong>${rub(snapshot.totals.projected10000Rub)}</strong>
       </div>
+      <div class="cloud-console-hero">
+        <div><small>Измеренные YDB RU</small><b>${Math.ceil(snapshot.totals.ydbConsumedRu || 0)}</b></div>
+        <div><small>YDB до бесплатного пакета</small><b>${rub(snapshot.totals.ydbCostRub)}</b></div>
+        <div><small>Query без RU (не ноль)</small><b>${snapshot.totals.ydbRuMissingQueries}</b></div>
+        <div><small>SDK попыток с RU / всего</small><b>${snapshot.totals.ydbRuReportedAttempts} / ${snapshot.totals.ydbRuAttempts}</b></div>
+      </div>
+      <details class="cloud-console-unknown"><summary>Серверный фон YDB · импорт Monium</summary>
+        <p><input type="file" accept=".json,.jsonl,.ndjson" data-ydb-import> <button type="button" data-ydb-clear>Очистить импорт</button></p>
+        <p>Импорт локальный, без API-запросов. Время без зоны трактуется как MSK. Хранится до 2000 безопасных записей; исходные сообщения не сохраняются. Старые sweep с отсутствующими RU показываются как неизвестные расходы.</p>
+        <table><thead><tr><th>Источник / действие</th><th>Вызовы</th><th>RU</th><th>Без RU / неполные</th><th>YDB ₽*</th><th>Закрыто</th></tr></thead><tbody>
+        ${getYdbServerCosts().groups.map(g=>`<tr><td>${esc(g.family)} / ${esc(g.action)}</td><td>${g.calls}</td><td>${g.missing===g.calls?'нет данных':Math.ceil(g.ru)}</td><td>${g.missing} / ${g.incomplete}</td><td>${g.missing===g.calls?'неизвестно':rub(g.ru*snapshot.costModel.rates.ydbMillionRu/1e6)}</td><td>${g.closed}</td></tr>`).join('')}
+        </tbody></table><p>Две группы логов могут описывать один вызов: server_cost и maintenance_summary не складываются. Браузерные вызовы тоже могут пересекаться с серверными. Для сверки счёта нужен полный серверный интервал и Billing.</p>
+      </details>
+      <details class="cloud-console-unknown"><summary>YDB: действия и дорогие запросы</summary>
+        <p>Окно ${new Date(snapshot.observedFromAt).toLocaleString('ru-RU')} — ${new Date(snapshot.observedUntilAt).toLocaleString('ru-RU')}. Сортировка по измеренным RU, не по числу query. Старые события не содержат RU. Отсутствующие измерения не считаются бесплатными.</p>
+        <div style="overflow-x:auto"><table><thead><tr><th>Действие</th><th>Вызовы</th><th>RU</th><th>RU/вызов*</th><th>Query без RU</th><th>YDB ₽*</th><th>Quiet / hidden</th></tr></thead><tbody>
+        ${snapshot.rows.filter(r=>r.queryCount).sort((a,b)=>(b.ydbConsumedRu||0)-(a.ydbConsumedRu||0)).map(r=>`<tr><td>${esc(r.action)}</td><td>${r.calls}</td><td>${r.ydbRuReportedAttempts ? Math.ceil(r.ydbConsumedRu) : 'нет данных'}</td><td>${r.ydbRuMissingQueries ? 'неполно' : (r.ydbConsumedRu/Math.max(1,r.calls)).toFixed(2)}</td><td>${r.ydbRuMissingQueries}</td><td>${r.ydbRuReportedAttempts ? rub(r.ydbConsumedRu*snapshot.costModel.rates.ydbMillionRu/1e6) : 'неизвестно'}</td><td>${r.quietCalls} / ${r.hiddenCalls}</td></tr>`).join('')}
+        </tbody></table></div>
+        <details><summary>Отпечатки SQL · первые 20 по RU</summary><ul>${snapshot.rows.flatMap(r=>(r.ydbQueries||[]).map(q=>({...q,action:r.action}))).sort((a,b)=>b.consumedRu-a.consumedRu).slice(0,20).map(q=>`<li>${esc(q.action)} · ${esc(q.fingerprint)} · ${esc(q.family)} · RU ${Math.ceil(q.consumedRu)} · попыток ${q.attempts} · ошибок ${q.errors} · прочитано строк ${q.rowsRead}</li>`).join('')}</ul></details>
+        <p>* Только полученные RU, без бесплатного пакета аккаунта. Отпечатки SQL в JSON не содержат текста запроса, параметров или идентификаторов. Фоновые ydb_cost из Monium учитываются отдельно; не складывайте одну и ту же операцию из браузера и сервера.</p>
+      </details>
       <details class="cloud-console-unknown" open><summary>По разделам · оценка на 10 000 пользователей</summary>
         <div style="overflow-x:auto"><table><thead><tr><th>Раздел</th><th>₽ / 10 000</th><th>Доля цены</th><th>Вызовы</th><th>YDB query</th></tr></thead><tbody>
           ${(snapshot.categories||[]).map(g=>`<tr><td>${esc(g.label)}</td><td>${rub(g.projected10000Rub)}</td><td>${g.costSharePct.toFixed(1)}%</td><td>${g.calls}</td><td>${g.queryCount}</td></tr>`).join('')}
-        </tbody></table></div><small>Одинаковое окно наблюдения и поведение. Стоимость YDB RU сюда не входит. Общие аккаунтные вызовы показаны отдельно; назначение статических ресурсов может быть неизвестно.</small>
+        </tbody></table></div><small>Одинаковое окно наблюдения и поведение. Измеренные YDB RU включены по 24,64 ₽/млн; неполученные RU неизвестны. Серверные таймеры сюда не входят. Общие аккаунтные вызовы показаны отдельно; назначение статических ресурсов может быть неизвестно.</small>
       </details>
-      <div class="cloud-console-note">Тарифы унаследованы и не подтверждены. Не включены YDB RU, вычисления функции, хранение, логи и часть внешнего трафика. Внешних обращений без цены: <b>${snapshot.totals.unpricedCalls}</b>. Экстраполяция не означает суточный или месячный счёт.</div>
+      <div class="cloud-console-note">Ставка YDB подтверждена приложенным экспортом: 24,64 ₽/млн RU. Остальные ставки — сценарий. Не включены неполученные RU, серверные таймеры, вычисления функции, хранение, логи и часть внешнего трафика. Это частичная оценка, не верхняя граница счёта. Внешних обращений без цены: <b>${snapshot.totals.unpricedCalls}</b>. Экстраполяция не означает суточный или месячный счёт.</div>
       <div class="cloud-console-note">Скользящее окно: <b>${esc(from)}</b> — <b>${esc(until)}</b>. Всё старше 24 часов удаляется автоматически. Request/response body, OAuth token, social session, идентификаторы аккаунта и UID треков не сохраняются.</div>
       ${snapshot.diagnostics.truncated ? '<div class="cloud-console-note cloud-console-note--warn">Журнал достиг лимита 5000 событий. Агрегаты отражают только сохранённую часть суток; это само по себе может быть признаком request storm.</div>' : ''}
       <details class="cloud-console-unknown" open><summary>Автоматические диагностические находки</summary><ul>${renderFindings(snapshot.diagnostics.findings)}</ul></details>
@@ -94,7 +116,19 @@ export const bindConsoleSettingsSection = root => {
     consoleRoot.querySelectorAll('details').forEach((node, index) => { if (openDetails[index] !== undefined) node.open = openDetails[index]; });
   };
 
+  consoleRoot.addEventListener('change', async event => {
+    if (!event.target.matches('[data-ydb-import]')) return;
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (file.size > 20*1024*1024) { window.NotificationSystem?.error?.('Лимит импорта: 20 МБ'); return; }
+    try {
+      const result=await importYdbServerCosts(await file.text());
+      window.NotificationSystem?.success?.(`Импорт: ${result.accepted}, повторов ${result.duplicates}, прочих ${result.ignored}, вытеснено ${result.dropped}`);
+      render();
+    } catch { window.NotificationSystem?.error?.('Не удалось прочитать JSON/JSONL или сохранить импорт'); }
+  });
   consoleRoot.addEventListener('click', async event => {
+    if (event.target.closest('[data-ydb-clear]')) { clearYdbServerCosts(); render(); return; }
     const filter = event.target.closest('[data-game-filter]');
     if (filter) { gameFilter = filter.dataset.gameFilter; paused = false; render(); return; }
     if (event.target.closest('[data-game-pause]')) { paused = !paused; event.target.textContent = paused ? 'Продолжить' : 'Пауза'; if (!paused) render(); return; }

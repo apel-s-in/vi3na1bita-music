@@ -18,7 +18,11 @@ exports.handler = async () => {
   }
   const result = await response.json();
   if (result.ok !== true) throw new Error('game_maintenance_rejected');
-  const summary = {ok:true,closed:Math.max(0,Number(result.closed)||0),durationMs:Date.now()-startedAt};
+  const summary = {ok:true,closed:Math.max(0,Number(result.closed)||0),durationMs:Date.now()-startedAt,
+    ydbConsumedRu:result.usage?.ydbConsumedRu??null,
+    ydbRuAttempts:result.usage?.ydbRuAttempts??null,
+    ydbRuReportedAttempts:result.usage?.ydbRuReportedAttempts??null,
+    ydbRuComplete:result.usage?.ydbRuComplete===true};
   console.info(JSON.stringify({event:'game_invite_sweep',...summary}));
   return {statusCode:200,body:JSON.stringify(summary)};
 };
