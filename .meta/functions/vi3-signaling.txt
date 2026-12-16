@@ -8475,8 +8475,9 @@ module.exports = function privateInvites(d) {
     const revision=hash(JSON.stringify(invites));
     return {ok:true,unchanged:body.revision===revision,revision,invites:body.revision===revision?undefined:invites,cursor:rows.length===50?rows[rows.length-1].pk:'',serverNow:now()};
   }
-  async function cleanupRoom(v){if(!v.roomId)return;const row=await kvGet(`room:${v.roomId}`),room=payload(row);if(!row||room.rankedMatchId||room.guestPlayerId)return;
-    if(await kvCompareAndPut({row,type:'room',owner:v.from,expiresAt:now()+600000,data:{...room,status:'closed',closedAt:now(),closeReason:'private_invite_cancelled'}}))await Promise.all([releaseAccountGame(v.from,v.roomId),releaseAccountGame(v.to,v.roomId)]);
+  async function cleanupRoom(v){if(!v.roomId)return;const row=await kvGet(`room:${v.roomId}`),room=payload(row);if(!row||room.status==='closed'){await Promise.all([releaseAccountGame(v.from,v.roomId),releaseAccountGame(v.to,v.roomId)]);return;}if(room.rankedMatchId||room.guestPlayerId)throw new Error('private_invite_already_starting');
+    if(!await kvCompareAndPut({row,type:'room',owner:v.from,expiresAt:now()+600000,data:{...room,status:'closed',closedAt:now(),closeReason:'private_invite_cancelled'}}))throw new Error('private_invite_conflict');
+    await Promise.all([releaseAccountGame(v.from,v.roomId),releaseAccountGame(v.to,v.roomId)]);
   }
   async function respond(event,body){const {playerId:p}=await requirePlayer(event,body);let {row,v}=await read(body.inviteId,p);const op=safe(body.response);await enforceRateLimit({scope:'private_invite_respond',actor:p,limit:30,windowMs:60000});
     if(v.expiresAt<=now())throw new Error('private_invite_expired');
@@ -8485,7 +8486,19 @@ module.exports = function privateInvites(d) {
       if((op==='cancel'&&p!==v.from)||(op==='decline'&&p!==v.to))throw new Error('private_invite_wrong_role');
       if(terminal.has(v.status))return {ok:true,invite:view(v,p)};
       if(!['pending','deferred','accepted'].includes(v.status))throw new Error('private_invite_already_starting');
-      v=await save(row,{...v,status:op==='cancel'?'cancelled':'declined'});await Promise.all([release(v.from,v.id),release(v.to,v.id)]);await notify(v,p===v.from?v.to:v.from,op==='cancel'?'Приглашение отменено':'Приглашение отклонено');return {ok:true,invite:view(v,p)};
+      // Close only this invite's unjoined, unfunded reservation before releasing account slots.
+      // If the room has advanced to a joined/ranked match, refuse cancellation and preserve it.
+      await cleanupRoom(v);
+      const latest=await kvGet(key(v.id));
+      if(!latest)throw new Error('private_invite_not_found');
+      v=payload(latest);
+      if(terminal.has(v.status))return {ok:true,invite:view(v,p)};
+      if(!['pending','deferred','accepted'].includes(v.status))throw new Error('private_invite_already_starting');
+      v=await save(latest,{...v,status:op==='cancel'?'cancelled':'declined',cancelledBy:p,cancelledAt:now()});
+      await Promise.all([release(v.from,v.id),release(v.to,v.id)]);
+      // This is the existing cancellation/decline event consumed by both clients.
+      await notify(v,p===v.from?v.to:v.from,op==='cancel'?'Приглашение отменено':'Приглашение отклонено');
+      return {ok:true,invite:view(v,p)};
     }
     if(await blocked(v.from,v.to))throw new Error('private_invite_unavailable');
     if(op==='remind'){
@@ -8500,7 +8513,19 @@ module.exports = function privateInvites(d) {
     if(op==='accept'){
       if(p!==v.to)throw new Error('private_invite_wrong_role');if(v.status==='accepted')return {ok:true,invite:view(v,p)};
       if(!['pending','deferred'].includes(v.status))throw new Error('private_invite_wrong_state');
-      const active=payload(await kvGet(`activeGame:${p}`));if(active.roomId){const activeRoom=await kvGet(`room:${active.roomId}`);if((activeRoom&&payload(activeRoom).status!=='closed')||active.draft?.ranked?.matchId)throw new Error('private_invite_player_busy');}
+      const activeRow=await kvGet(`activeGame:${p}`),active=payload(activeRow);
+      if(active.roomId){
+        const activeRoomRow=await kvGet(`room:${active.roomId}`),activeRoom=payload(activeRoomRow);
+        if(activeRoomRow&&activeRoom.status!=='closed')throw new Error('private_invite_player_busy');
+        if(active.draft?.ranked?.matchId){
+          const match=payload(await kvGet(`rankedMatch:${sanitizeId(active.draft.ranked.matchId,120)}`));
+          const terminalMatch=['settled','forfeited','disputed','aborted','refunded'].includes(match.status);
+          const finalEconomy=['paid','refunded','not_required'].includes(match.economy?.status);
+          if(match.matchId&&(!terminalMatch||!finalEconomy))throw new Error('private_invite_player_busy');
+        }
+        // CAS-delete only the exact stale slot we inspected; never clear a newer owner.
+        await kvDeleteIfPayload(activeRow.pk,activeRow.payload_json);
+      }
       await reserve(p,v.id,v.expiresAt);
       try{v=await save(row,{...v,status:'accepted',acceptedAt:now()});}catch(e){const latestRow=await kvGet(key(v.id)),latest=payload(latestRow);if(['accepted','starting','ready'].includes(latest.status))return {ok:true,invite:view(latest,p)};await release(p,v.id);throw e;}
       /* Acceptance/readiness is observed by the existing invite coordinator, not OS push. */return {ok:true,invite:view(v,p)};
