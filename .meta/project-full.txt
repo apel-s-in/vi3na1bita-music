@@ -10525,7 +10525,7 @@ const stopFriendsBackgroundTasks = () => {
   _heartbeatTimer = 0;
 };
 const resumeFriendsBackgroundTasks = async () => {
-  if (D.hidden || !isFriendsRuntimeActive()) {
+  if (D.hidden) {
     stopFriendsBackgroundTasks();
     return false;
   }
@@ -10545,9 +10545,8 @@ const resumeFriendsBackgroundTasks = async () => {
     stopFriendsBackgroundTasks();
     return false;
   }
-  startPresenceHeartbeat();
+  if (isFriendsRuntimeActive()) { startPresenceHeartbeat(); pollPrivateInvites(); }
   startPushPolling();
-  pollPrivateInvites();
   return true;
 };
 const friendsFeatureCards = () => `
@@ -10797,7 +10796,7 @@ const showPrivateInvite=async inv=>{
 const startPrivateInvite=async result=>{
  const inv=result?.invite||result;if(!inv?.id)return false;
  const role=inv.role||(_core.identity?.friendId===inv.from?'sender':'recipient');
- const url=new URL(W.location.href);url.searchParams.set('gcGame',inv.gameId);url.searchParams.set('privateInvite',inv.id);url.searchParams.set('inviteRole',role==='sender'?'host':'guest');url.searchParams.delete('openFriends');
+ const url=new URL(W.location.href);url.searchParams.set('gcGame',inv.gameId);url.searchParams.set('privateInvite',inv.id);url.searchParams.set('inviteRole',role==='sender'?'host':'guest');url.searchParams.set('inviteFriendId',role==='sender'?inv.to:inv.from);url.searchParams.set('inviteFriendName',role==='sender'?(inv.toName||'Друг'):(inv.fromName||'Друг'));url.searchParams.delete('openFriends');
  W.history.pushState(null,'',url.href);
  const key=W.APP_CONFIG?.SPECIAL_GAMES_KEY||'__games__';
  if(W.AlbumsManager?.getCurrentAlbum?.()===key)W.dispatchEvent(new CustomEvent('games:join-request'));
@@ -10835,6 +10834,11 @@ const handlePushes = async items => {
     if (isStaleSessionPush(push)) continue;
     if (push.kind === 'GAME_INVITE_V2') { await showPrivateInvitePush(push); continue; }
     if (push.kind === 'CHAT_MESSAGE') {
+      const gameChat = W.__warHeartsPrivateChat;
+      if (gameChat?.friendId === push.fromFriendId && gameChat.pushIncomingChat?.(push)) {
+        await _core.markChatRead?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
+        continue;
+      }
       const activeChatId = _ui?.getActiveChatFriendId?.() || '';
       if (activeChatId && activeChatId === push.fromFriendId && _ui?.pushIncomingChat?.(push)) {
         await _core.markChatRead?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
@@ -11024,8 +11028,8 @@ const startPushPolling = () => {
   if (_pushTimer) return;
   const loop = async () => {
     _pushTimer = 0;
-    if (D.hidden || !isFriendsRuntimeActive() || !_core?.isReady?.()) return;
-    const intervalMs = _webPushReady ? 10 * 60 * 1000 : Math.min(90000, 60000 + _pushFails * 15000);
+    if (D.hidden || !_core?.isReady?.()) return;
+    const intervalMs = _webPushReady ? 15000 : Math.min(30000, 12000 + _pushFails * 5000);
     const remainingMs = Math.max(0, intervalMs - (Date.now() - _lastPushPollAt));
     if (remainingMs > 0) {
       _pushTimer = setTimeout(loop, remainingMs);
@@ -11033,8 +11037,8 @@ const startPushPolling = () => {
     }
     _lastPushPollAt = Date.now();
     await recoverPendingPushes();
-    if (D.hidden || !isFriendsRuntimeActive() || !_core?.isReady?.()) return;
-    const nextIntervalMs = _webPushReady ? 10 * 60 * 1000 : Math.min(90000, 60000 + _pushFails * 15000);
+    if (D.hidden || !_core?.isReady?.()) return;
+    const nextIntervalMs = _webPushReady ? 15000 : Math.min(30000, 12000 + _pushFails * 5000);
     _pushTimer = setTimeout(loop, nextIntervalMs);
   };
   loop();
@@ -11279,15 +11283,16 @@ export const mountFriendsBlock = async ({ container } = {}) => {
         stopFriendsBackgroundTasks();
         return;
       }
-      if (isFriendsRuntimeActive() && _core?.isReady?.()) {
+      if (_core?.isReady?.()) {
         resumeFriendsBackgroundTasks();
-        _ui?.refresh?.();
+        if (isFriendsSectionActive()) _ui?.refresh?.();
       }
     });
     W.addEventListener('album:changed', event => {
       const friendsKey = W.APP_CONFIG?.SPECIAL_FRIENDS_KEY || FRIENDS_KEY;
       if (event.detail?.key !== friendsKey && !_embeddedFriendsContexts.size) {
-        stopFriendsBackgroundTasks();
+        if (_core?.isReady?.()) startPushPolling();
+        else stopFriendsBackgroundTasks();
         return;
       }
       resumeFriendsBackgroundTasks();

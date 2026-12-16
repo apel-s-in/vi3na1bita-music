@@ -9426,15 +9426,10 @@ module.exports = function privateInvites(d) {
       if((op==='cancel'&&p!==v.from)||(op==='decline'&&p!==v.to))throw new Error('private_invite_wrong_role');
       if(terminal.has(v.status))return {ok:true,invite:view(v,p)};
       if(!['pending','deferred','accepted'].includes(v.status))throw new Error('private_invite_already_starting');
-      // Close only this invite's unjoined, unfunded reservation before releasing account slots.
-      // If the room has advanced to a joined/ranked match, refuse cancellation and preserve it.
+      // Commit the terminal invite state before cleanup so cancel and start race through CAS.
+      // If start already moved it to `starting`, cancellation is rejected instead of leaving a room behind.
+      v=await save(row,{...v,status:op==='cancel'?'cancelled':'declined',cancelledBy:p,cancelledAt:now()});
       await cleanupRoom(v);
-      const latest=await kvGet(key(v.id));
-      if(!latest)throw new Error('private_invite_not_found');
-      v=payload(latest);
-      if(terminal.has(v.status))return {ok:true,invite:view(v,p)};
-      if(!['pending','deferred','accepted'].includes(v.status))throw new Error('private_invite_already_starting');
-      v=await save(latest,{...v,status:op==='cancel'?'cancelled':'declined',cancelledBy:p,cancelledAt:now()});
       await Promise.all([release(v.from,v.id),release(v.to,v.id)]);
       // This is the existing cancellation/decline event consumed by both clients.
       await notify(v,p===v.from?v.to:v.from,op==='cancel'?'Приглашение отменено':'Приглашение отклонено');
@@ -9479,9 +9474,21 @@ module.exports = function privateInvites(d) {
       try{
         created=await actionRoomCreate(event,{gameId:v.gameId,instanceId:`private:${v.id}`},{roomId:v.roomId,roomSecret:v.roomSecret});if(!created.ok)throw new Error(created.reason||'private_invite_room_failed');
         await claimAccountGame(v.to,created.roomId,`private:${v.id}`);
+        const latest=await read(v.id,p);
+        if(latest.v.status!=='starting'){
+          await cleanupRoom({...latest.v,roomId:created.roomId});
+          await Promise.all([release(v.from,v.id),release(v.to,v.id)]);
+          throw new Error('private_invite_cancelled_during_start');
+        }
         const rr=await kvGet(`room:${created.roomId}`),room=payload(rr),deadline=now()+120000;
         if(!await kvCompareAndPut({row:rr,type:'room',owner:v.from,expiresAt:deadline,data:{...room,invitedPlayerId:v.to,privateInviteId:v.id,inviteExpiresAt:deadline}}))throw new Error('private_invite_conflict');
-        const latest=await read(v.id,p);v=await save(latest.row,{...latest.v,status:'ready',roomId:created.roomId,roomSecret:created.roomSecret,hostPeerId:created.hostPeerId,guestPeerId:created.guestPeerId,connectUntil:deadline});
+        const latestReady=await read(v.id,p);
+        if(latestReady.v.status!=='starting'){
+          await cleanupRoom({...latestReady.v,roomId:created.roomId});
+          await Promise.all([release(v.from,v.id),release(v.to,v.id)]);
+          throw new Error('private_invite_cancelled_during_start');
+        }
+        v=await save(latestReady.row,{...latestReady.v,status:'ready',roomId:created.roomId,roomSecret:created.roomSecret,hostPeerId:created.hostPeerId,guestPeerId:created.guestPeerId,connectUntil:deadline});
       }catch(e){/* Keep deterministic room reservation for retry after 30 seconds; never allocate a second room on uncertain failure. */ throw e;}
       /* Acceptance/readiness is observed by the existing invite coordinator, not OS push. */return {ok:true,invite:view(v,p)};
     }
@@ -20729,7 +20736,7 @@ const stopFriendsBackgroundTasks = () => {
   _heartbeatTimer = 0;
 };
 const resumeFriendsBackgroundTasks = async () => {
-  if (D.hidden || !isFriendsRuntimeActive()) {
+  if (D.hidden) {
     stopFriendsBackgroundTasks();
     return false;
   }
@@ -20749,9 +20756,8 @@ const resumeFriendsBackgroundTasks = async () => {
     stopFriendsBackgroundTasks();
     return false;
   }
-  startPresenceHeartbeat();
+  if (isFriendsRuntimeActive()) { startPresenceHeartbeat(); pollPrivateInvites(); }
   startPushPolling();
-  pollPrivateInvites();
   return true;
 };
 const friendsFeatureCards = () => `
@@ -21001,7 +21007,7 @@ const showPrivateInvite=async inv=>{
 const startPrivateInvite=async result=>{
  const inv=result?.invite||result;if(!inv?.id)return false;
  const role=inv.role||(_core.identity?.friendId===inv.from?'sender':'recipient');
- const url=new URL(W.location.href);url.searchParams.set('gcGame',inv.gameId);url.searchParams.set('privateInvite',inv.id);url.searchParams.set('inviteRole',role==='sender'?'host':'guest');url.searchParams.delete('openFriends');
+ const url=new URL(W.location.href);url.searchParams.set('gcGame',inv.gameId);url.searchParams.set('privateInvite',inv.id);url.searchParams.set('inviteRole',role==='sender'?'host':'guest');url.searchParams.set('inviteFriendId',role==='sender'?inv.to:inv.from);url.searchParams.set('inviteFriendName',role==='sender'?(inv.toName||'Друг'):(inv.fromName||'Друг'));url.searchParams.delete('openFriends');
  W.history.pushState(null,'',url.href);
  const key=W.APP_CONFIG?.SPECIAL_GAMES_KEY||'__games__';
  if(W.AlbumsManager?.getCurrentAlbum?.()===key)W.dispatchEvent(new CustomEvent('games:join-request'));
@@ -21039,6 +21045,11 @@ const handlePushes = async items => {
     if (isStaleSessionPush(push)) continue;
     if (push.kind === 'GAME_INVITE_V2') { await showPrivateInvitePush(push); continue; }
     if (push.kind === 'CHAT_MESSAGE') {
+      const gameChat = W.__warHeartsPrivateChat;
+      if (gameChat?.friendId === push.fromFriendId && gameChat.pushIncomingChat?.(push)) {
+        await _core.markChatRead?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
+        continue;
+      }
       const activeChatId = _ui?.getActiveChatFriendId?.() || '';
       if (activeChatId && activeChatId === push.fromFriendId && _ui?.pushIncomingChat?.(push)) {
         await _core.markChatRead?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
@@ -21228,8 +21239,8 @@ const startPushPolling = () => {
   if (_pushTimer) return;
   const loop = async () => {
     _pushTimer = 0;
-    if (D.hidden || !isFriendsRuntimeActive() || !_core?.isReady?.()) return;
-    const intervalMs = _webPushReady ? 10 * 60 * 1000 : Math.min(90000, 60000 + _pushFails * 15000);
+    if (D.hidden || !_core?.isReady?.()) return;
+    const intervalMs = _webPushReady ? 15000 : Math.min(30000, 12000 + _pushFails * 5000);
     const remainingMs = Math.max(0, intervalMs - (Date.now() - _lastPushPollAt));
     if (remainingMs > 0) {
       _pushTimer = setTimeout(loop, remainingMs);
@@ -21237,8 +21248,8 @@ const startPushPolling = () => {
     }
     _lastPushPollAt = Date.now();
     await recoverPendingPushes();
-    if (D.hidden || !isFriendsRuntimeActive() || !_core?.isReady?.()) return;
-    const nextIntervalMs = _webPushReady ? 10 * 60 * 1000 : Math.min(90000, 60000 + _pushFails * 15000);
+    if (D.hidden || !_core?.isReady?.()) return;
+    const nextIntervalMs = _webPushReady ? 15000 : Math.min(30000, 12000 + _pushFails * 5000);
     _pushTimer = setTimeout(loop, nextIntervalMs);
   };
   loop();
@@ -21483,15 +21494,16 @@ export const mountFriendsBlock = async ({ container } = {}) => {
         stopFriendsBackgroundTasks();
         return;
       }
-      if (isFriendsRuntimeActive() && _core?.isReady?.()) {
+      if (_core?.isReady?.()) {
         resumeFriendsBackgroundTasks();
-        _ui?.refresh?.();
+        if (isFriendsSectionActive()) _ui?.refresh?.();
       }
     });
     W.addEventListener('album:changed', event => {
       const friendsKey = W.APP_CONFIG?.SPECIAL_FRIENDS_KEY || FRIENDS_KEY;
       if (event.detail?.key !== friendsKey && !_embeddedFriendsContexts.size) {
-        stopFriendsBackgroundTasks();
+        if (_core?.isReady?.()) startPushPolling();
+        else stopFriendsBackgroundTasks();
         return;
       }
       resumeFriendsBackgroundTasks();
