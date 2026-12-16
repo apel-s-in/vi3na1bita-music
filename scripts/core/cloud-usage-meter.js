@@ -1,3 +1,4 @@
+import { getBattleJournal } from './battle-journal.js';
 import { getFriendsDiagnostics } from './friends-diagnostics.js';
 const gameSafeCodes = new Set(["ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
 // Local bounded game diagnostics. Never stores RPC bodies, SDP, candidates or identifiers.
@@ -82,6 +83,7 @@ export const getGameDiagnostics = () => ({
   schema: 'vi3-game-diagnostics-v2', hostObserved: gameEvents.some(row => row.stage === 'host_ready' || row.stage === 'host_rpc'), networkObserved: gameEvents.some(row => row.stage === 'network_status'), scope: 'game_network_bridge_only',
   retention: 'local_device_24h_bounded', capacity: 600, findings: analyzeGameEvents(), dropped: gameDropped,
   errors: gameEvents.filter(row => ['error','timeout'].includes(row.outcome)).length,
+  battles: getBattleJournal(),
   events: gameEvents.map(row => ({ ...row }))
 });
 

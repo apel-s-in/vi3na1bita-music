@@ -1,5 +1,5 @@
 import { requestSocialAction } from '../../core/social-session.js';
-import { createGameBridgeHost } from './bridge-host.js';
+import { createGameBridgeHost } from './bridge-host.js?rev=20261216-wake-recovery-1';
 const W = window;
 const esc = s => W.Utils?.escapeHtml?.(String(s || '')) || String(s || '');
 const fallbackConfig = { status: 'off', enterEnabled: false, title: 'Зал Витрины', eyebrow: 'Game Center', message: 'Раздел временно недоступен.', disabledReason: 'Вход закрыт.', buttonText: 'Войти', roomUrl: './Games/index.html', revision: 'fallback', bridgeVersion: 1 };

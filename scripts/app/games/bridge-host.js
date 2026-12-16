@@ -1,3 +1,5 @@
+import { createGameScreenWake } from '../../core/game-screen-wake.js';
+import { recordBattleAudit } from '../../core/battle-journal.js';
 import { recordGameDiagnostic } from '../../core/cloud-usage-meter.js';
 import { requestSocialAction } from '../../core/social-session.js';
 import { getConfirmedListeningStats } from '../../analytics/confirmed-listening-stats.js';
@@ -171,6 +173,8 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     [capabilities.war_hearts, 'war_hearts']
   ]);
   let alive = true;
+  let screenActive=false,gameCollapsed=false;
+  const gameWake=createGameScreenWake({onStatus:status=>send('GC_SCREEN_STATUS',{status})});
   const getCapabilityScope = payload => capabilityScopes.get(safe(payload?.capabilityToken)) || '';
   const requireCapability = (payload, allowedScopes) => {
     const scope = getCapabilityScope(payload);
@@ -329,6 +333,14 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     if (!alive || e.source !== iframe?.contentWindow) return;
     const d = e.data || {};
     if (d.kind !== 'vitrina:game' || d.bridgeId !== bridgeId) return;
+    if (d.type === 'GC_SCREEN_ACTIVE') {
+      try{requireCapability(d.payload,['war_hearts']);screenActive=d.payload?.active===true;gameWake.setActive(screenActive&&!gameCollapsed);}catch{}
+      return;
+    }
+    if (d.type === 'GC_MATCH_AUDIT') {
+      try{requireCapability(d.payload,['war_hearts']);recordBattleAudit(d.payload);}catch{}
+      return;
+    }
     if (d.type === 'GC_GAME_VISIBLE') {
       try { requireCapability(d.payload, ['war_hearts']); onState?.({state:'game_visible'}); } catch {}
       return;
@@ -422,6 +434,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       return;
     }
     if (d.type === 'GC_COLLAPSE_GAME') {
+      gameCollapsed=true;gameWake.setActive(false);
       publishGameActivity(true, 'collapsed_running', d.payload?.gameId || 'war_hearts');
       const host = document.querySelector('.gc-host.is-mounted');
       if (host) {
@@ -482,11 +495,11 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
           };
           // Re-handshake: если Safari/iOS выгрузил JS-state Башни, она заново получит bridgeId и gameId.
           post('GC_INIT', makeInitPayload({ gameId }));
-          post('GC_RESTORE_GAME', { gameId, at: Date.now() });
+          gameCollapsed=false;gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
           post('GC_SNAPSHOT', buildSnapshot({ config }));
           setTimeout(() => {
             post('GC_INIT', makeInitPayload({ gameId }));
-            post('GC_RESTORE_GAME', { gameId, at: Date.now() });
+            gameCollapsed=false;gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
             post('GC_SNAPSHOT', buildSnapshot({ config }));
           }, 160);
         };
@@ -512,6 +525,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       return;
     }
     if (d.type === 'GC_CLOSE') {
+      screenActive=false;gameWake.setActive(false);
       publishGameActivity(false, 'closed', d.payload?.gameId || '');
       try {
         W.eventLogger?.log?.('FEATURE_USED', 'global', { feature: 'game_center_close', revision: safe(config.revision || '') });
@@ -534,6 +548,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     bridgeId,
     sendSnapshot,
     destroy() {
+      gameWake.destroy();
       publishGameActivity(false, 'destroyed', '');
       alive = false;
       activeFriendsRequests.clear();
