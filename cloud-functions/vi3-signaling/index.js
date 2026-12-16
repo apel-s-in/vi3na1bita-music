@@ -2073,9 +2073,14 @@ async function actionGameResetWaiting(event, body) {
   if(body.roomId&&body.roomId!==active.roomId)throw rankedRpsError('game_reset_room_mismatch');
   const matchId=room.rankedMatchId||active.draft?.ranked?.matchId;
   if(matchId){
-    const match=payload(await kvGet(rankedMatchKey(matchId)));
+    let match=payload(await kvGet(rankedMatchKey(matchId)));
     if(match.matchId&&!match.participants?.includes(playerId))throw new Error('ranked_match_forbidden');
-    if(!match.matchId||!['settled','forfeited','disputed','aborted','refunded'].includes(match.status)||!['paid','refunded','not_required'].includes(match.economy?.status))throw rankedRpsError('ranked_settlement_pending');
+    if (match.matchId && ['pending','forfeit_pending'].includes(match.status) && !roomLifecycle.started(match)) {
+      match = await expireRankedPreparation(matchId, {cancel:true,actorId:playerId});
+    } else if (match.matchId && (isRankedTerminal(match.status) || match.status === 'settling') && !['paid','refunded','not_required'].includes(match.economy?.status)) {
+      match = await reconcileRankedMatch(matchId);
+    }
+    if(!match.matchId||!isRankedTerminal(match.status)||!['paid','refunded','not_required'].includes(match.economy?.status))throw rankedRpsError('ranked_settlement_pending');
   }
   if (row && !isRoomViewer(room,playerId)) throw new Error('room_forbidden');
   if (row && room.status !== 'closed') {
@@ -2095,8 +2100,9 @@ async function actionGameDraft(event, body) {
     const roomRow=active.roomId?await kvGet(`room:${active.roomId}`):null,room=payload(roomRow);
     if(roomRow&&!isRoomViewer(room,playerId))throw new Error('room_forbidden');
     const matchId=room.rankedMatchId||active.draft?.ranked?.matchId||'';
-    const match=matchId?payload(await kvGet(rankedMatchKey(matchId))):{};
+    let match=matchId?payload(await kvGet(rankedMatchKey(matchId))):{};
     if(match.matchId&&!match.participants?.includes(playerId))throw new Error('ranked_match_forbidden');
+    if (match.matchId && ((!roomLifecycle.started(match) && ['pending','forfeit_pending'].includes(match.status) && (!roomRow || roomLifecycle.idleExpired(room,now()))) || ((isRankedTerminal(match.status) || match.status === 'settling') && !['paid','refunded','not_required'].includes(match.economy?.status)))) match = await reconcileRankedMatch(matchId);
     const finalMatch=['settled','forfeited','disputed','aborted','refunded'].includes(match.status);
     const finalEconomy=['paid','refunded','not_required'].includes(match.economy?.status);
     const canClear=!matchId||(!!match.matchId&&finalMatch&&finalEconomy);
@@ -2105,17 +2111,18 @@ async function actionGameDraft(event, body) {
       matchId,matchStatus:match.status||(matchId?'unknown':'not_started'),economyStatus:match.economy?.status||'unknown',
       result:match.settlement?.winnerId===playerId?'win':match.settlement?.loserId===playerId?'loss':'unknown',
       ratingDelta:finalMatch&&finalEconomy?(match.settlement?.winnerId===playerId?(Number.isFinite(match.settlement.winnerDelta)?match.settlement.winnerDelta:null):match.settlement?.loserId===playerId?(Number.isFinite(match.settlement.loserDelta)?match.settlement.loserDelta:null):null):null,
-      createdAt:Number(room.createdAt||active.claimedAt)||0,canClear,canResume:!!roomRow&&room.status!=='closed'&&!finalMatch,
+      createdAt:Number(room.createdAt||active.claimedAt)||0,canClear,canCancelPreparation:!!match.matchId&&['pending','forfeit_pending'].includes(match.status)&&!roomLifecycle.started(match),canResume:!!roomRow&&room.status!=='closed'&&!finalMatch,
       hasDraft:!!active.draft,counterpartId:counterpart||'',privateInviteId:room.privateInviteId||'',
       settlementConfirmed:!!match.matchId&&finalMatch&&finalEconomy};
     return {ok:true,draft:active.draft||null,roomId:active.roomId,recovery};
   }
   if(body.roomId !== active.roomId) throw new Error('game_draft_room_mismatch');
-  await assertAccountGame(playerId,active.roomId,body.instanceId);
+  if (!safe(body.instanceId) || active.instanceId !== safe(body.instanceId)) throw rankedRpsError('account_game_owned_elsewhere');
   const text=JSON.stringify(body.draft ?? null);
   if(text.length>260000) throw new Error('game_draft_too_large');
   const draft=JSON.parse(text);
   if(draft && draft.gameId !== body.gameId) throw new Error('game_draft_game_mismatch');
+  if (draft?.transport?.roomId && draft.transport.roomId !== active.roomId) throw rankedRpsError('game_draft_room_mismatch');
   if(!await kvCompareAndPut({row:slot,type:'activeGame',owner:playerId,data:{...active,draft}})) throw rankedRpsError('game_draft_conflict');
   return {ok:true};
 }

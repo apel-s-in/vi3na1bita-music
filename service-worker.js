@@ -66,7 +66,7 @@ const cachedStatic = async (request, mirrored) => {
 self.addEventListener('install', e => e.waitUntil((async () => {
   const cache = await caches.open(CORE_CACHE);
   // 20261210-invite-idle-13: same cache namespace, refresh patched modules and fill only missing shell entries.
-  const gamePatchAssets = new Set(["./scripts/app/games/bridge-host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/social-session.js"].map(norm)); // 20261214-stability-14
+  const gamePatchAssets = new Set(["./scripts/app/games/bridge-host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/friends-diagnostics.js", "./scripts/core/invite-center.js", "./scripts/app/friends/friends-block.js", "./scripts/core/social-session.js"].map(norm)); // 20261216-session-27
   const assets = [];
   for (const asset of new Set(STATIC_ASSETS)) {
     if (gamePatchAssets.has(norm(asset)) || !(await cache.match(new Request(norm(asset))))) assets.push(asset);
@@ -156,7 +156,7 @@ self.addEventListener('fetch', e => {
   })());
 
   // Refresh only the updated control modules; preserve media/audio cache namespaces.
-  const inviteModules = new Set(['/scripts/app.js','/scripts/core/social-session.js','/scripts/core/cloud-usage-meter.js','/scripts/core/friends-diagnostics.js','/scripts/app/friends/friends-block.js','/scripts/app/friends/invite-entry.js','/Friends/friends-core.js','/Friends/friends-ui.js']);
+  const inviteModules = new Set(['/scripts/app.js','/scripts/core/social-session.js','/scripts/core/cloud-usage-meter.js','/scripts/core/friends-diagnostics.js','/scripts/app/friends/friends-block.js','/scripts/app/friends/invite-entry.js','/Friends/friends-core.js','/Friends/friends-ui.js','/Friends/game-recovery-ui.js','/scripts/core/invite-center.js']);
   if(url.origin===self.location.origin && inviteModules.has(url.pathname)) return e.respondWith((async()=>{
     const cache=await caches.open(CORE_CACHE), key=new Request(norm(url.href));
     try {const response=await fetch(new Request(req,{cache:'no-cache'}));if(response.ok)await cache.put(key,response.clone());return response;}

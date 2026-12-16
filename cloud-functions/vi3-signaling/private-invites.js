@@ -148,7 +148,7 @@ module.exports = function privateInvites(d) {
     if(!row||active.roomId!==v.roomId)throw new Error('private_invite_slot_missing');
     if(active.instanceId!==instance){if(active.instanceId!==`private:${v.id}` && body.resume!==true)throw new Error('account_game_owned_elsewhere');if(!await kvCompareAndPut({row,type:'activeGame',owner:p,data:{...active,instanceId:instance}}))throw new Error('private_invite_conflict');}
     await release(p,v.id);
-    return {ok:true,role:p===v.from?'host':'guest',roomId:v.roomId,roomSecret:v.roomSecret,hostPeerId:v.hostPeerId,guestPeerId:v.guestPeerId};
+    return {ok:true,role:p===v.from?'host':'guest',peerPlayerId:p===v.from?v.to:v.from,roomId:v.roomId,roomSecret:v.roomSecret,hostPeerId:v.hostPeerId,guestPeerId:v.guestPeerId};
   }
   async function blocks(event,body){const {playerId:p}=await requirePlayer(event,body);const prefix=`piBlock:${p}:`,cursor=safe(body.cursor);if(cursor&&!cursor.startsWith(prefix))throw new Error('private_invite_cursor_invalid');const rows=await kvPrefixOrdered(prefix,50,cursor);return {ok:true,items:rows.map(payload),cursor:rows.length===50?rows[rows.length-1].pk:''};}
   async function setBlock(event,body){const {playerId:p}=await requirePlayer(event,body),friendId=sanitizeId(body.friendId);if(!friendId||friendId===p)throw new Error('friend_required');

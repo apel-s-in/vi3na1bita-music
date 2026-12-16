@@ -1,8 +1,9 @@
 import { getSessionAttentionDiagnostics } from './game-session-attention.js';
+const safeRecoveryCodes = new Set(["self_friend_forbidden", "friendship_required", "friend_required", "friends_identity_required", "friends_identity_changed", "game_draft_room_mismatch", "game_resume_room_mismatch", "game_reset_room_mismatch", "game_draft_conflict", "game_resume_conflict", "account_game_owned_elsewhere", "account_game_slot_required"]);
 const rows = [];
 let verbose = false;
 export const traceFriends = (stage, info = {}) => {
-  const row = {at:Date.now(),stage:String(stage).slice(0,60),action:String(info.action || '').slice(0,64),outcome:String(info.outcome || '').slice(0,64),durationMs:Math.round(Number(info.durationMs)||0),source:String(info.source || '').slice(0,64),status:Number(info.status)||0,code:/^(?:private_invite_|account_game_|room_|game_|chat_|crypto_)[a-z0-9_]{1,80}$/.test(String(info.code||''))?String(info.code):''};
+  const row = {at:Date.now(),stage:String(stage).slice(0,60),action:String(info.action || '').slice(0,64),outcome:String(info.outcome || '').slice(0,64),durationMs:Math.round(Number(info.durationMs)||0),source:String(info.source || '').slice(0,64),status:Number(info.status)||0,code:safeRecoveryCodes.has(String(info.code||'').split(': ').pop())?String(info.code).split(': ').pop():/^(?:private_invite_|account_game_|room_|game_|chat_|crypto_)[a-z0-9_]{1,80}$/.test(String(info.code||''))?String(info.code):''};
   rows.push(row); if(rows.length>500) rows.splice(0,rows.length-500);
   if(verbose) console.debug('[Friends]',row);
   return row;

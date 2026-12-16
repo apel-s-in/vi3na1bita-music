@@ -1,7 +1,7 @@
 import { getYdbServerCosts } from './ydb-server-cost-import.js';
 import { getBattleJournal } from './battle-journal.js';
 import { getFriendsDiagnostics } from './friends-diagnostics.js';
-const gameSafeCodes = new Set(["ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
+const gameSafeCodes = new Set(["self_friend_forbidden","friendship_required","friend_required","friends_identity_required","friends_identity_changed","game_draft_room_mismatch","game_resume_room_mismatch","game_reset_room_mismatch","game_draft_conflict","game_resume_conflict","account_game_owned_elsewhere","account_game_slot_required","ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
 // Local bounded game diagnostics. Never stores RPC bodies, SDP, candidates or identifiers.
 const gameEvents = [];
 const GAME_STORAGE = 'vi3:game-diagnostics:v3';
@@ -118,6 +118,7 @@ const correlationKey = () => `cu_${crypto.randomUUID().replace(/-/g, '')}`;
 
 // Persist only known machine codes/categories, never raw server messages or bodies.
 const knownErrorCodes = new Set([
+  "self_friend_forbidden","friendship_required","friend_required","friends_identity_required","friends_identity_changed","game_draft_room_mismatch","game_resume_room_mismatch","game_reset_room_mismatch","game_draft_conflict","game_resume_conflict","account_game_owned_elsewhere","account_game_slot_required",
   'account_game_owned_elsewhere', 'account_game_already_active', 'account_game_slot_required', 'account_game_claim_conflict', 'game_instance_required', 'game_resume_conflict', 'room_closed', 'room_expired', 'ranked_settlement_pending', 'game_reset_confirmation_required', 'private_invite_not_found', 'private_invite_player_busy', 'private_invite_conflict', 'private_invite_not_ready', 'private_invite_slot_missing', 'private_invite_wrong_state', 'private_invite_start_in_progress', 'private_invite_expired', 'private_invite_unavailable', 'private_invite_reminder_cooldown', 'private_invite_already_starting',
   'resource_exhausted', 'overloaded', 'capacity_limit', 'too_many_requests',
   'timeout', 'unavailable', 'network_error', 'aborted', 'unclassified_error',
@@ -160,6 +161,12 @@ const percentile = (values, fraction) => {
   return sorted.length ? Math.round(sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)]) : 0;
 };
 
+const errorFingerprint = async value => {
+  if (!globalThis.crypto?.subtle) return '';
+  if (!value || normalizeErrorCode(value) !== 'unclassified_error') return '';
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(String(value).slice(0,8192)));
+  return [...new Uint8Array(digest)].map(value=>value.toString(16).padStart(2,'0')).join('').slice(0,32);
+};
 const resourceKey = async value => {
   const url = new URL(String(value || ''), location.href);
   url.hash = '';
@@ -168,6 +175,7 @@ const resourceKey = async value => {
 };
 const empty = () => ({ version: VERSION, windowMs: WINDOW_MS, startedAt: Date.now(), updatedAt: 0, events: [], droppedEvents: 0, persistenceErrors: 0 });
 let state = readState();
+const explicitStarts = [];
 let inFlight = 0;
 let maxInFlight = 0;
 let saveTimer = 0;
@@ -277,6 +285,7 @@ const keyOf = row => [
   safe(row.service),
   safe(row.operation),
   safe(row.action || row.host),
+  ...(row.source === 'resource_timing' ? [safe(row.host),safe(row.resourceKey)] : []),
   row.cached ? 'cache' : 'network',
   row.suppressed ? safe(row.suppressionReason) : ''
 ].join(':');
@@ -288,6 +297,7 @@ const aggregateEvents = events => {
     const row = map.get(key) || {
       service: item.service,
       operation: item.operation,
+      resourceKey: item.resourceKey || '', source: item.source || '',
       action: item.action,
       host: item.host,
       suppressed: item.suppressed === true,
@@ -495,10 +505,11 @@ const recordUsageUnsafe = row => {
     suppressionReason: safe(row?.suppressionReason),
     serverUsagePresent: !!rawServerUsage && typeof rawServerUsage === 'object',
     serverUsage: normalizeServerUsage(rawServerUsage),
-    initiator: safe(row?.initiator || captureInitiator(row?.stack)),
+    initiator: safe(row?.initiator || (row?.source === 'resource_timing' ? 'resource_timing' : row?.action ? classifyCloudUsage(row) : 'unknown')).slice(0,80),
     concurrentAtStart: Math.floor(number(row?.concurrentAtStart)),
     context: row?.context && typeof row.context === 'object' ? { ...runtimeContext(), ...row.context } : runtimeContext(),
     errorCode: normalizeErrorCode(row?.errorCode),
+    errorFingerprint: /^[a-f0-9]{32}$/.test(String(row?.errorFingerprint||'')) ? row.errorFingerprint : '',
     retryAfterMs: Math.floor(number(row?.retryAfterMs)),
     at: Math.floor(number(row?.at) || Date.now())
   };
@@ -561,6 +572,9 @@ export const meteredJsonFetch = async (url, { action = '', service = 'cloud_func
   let status = 0;
   let responseText = '';
   try {
+    const target = new URL(url,location.href);
+    explicitStarts.push({endpoint:target.origin+target.pathname,at:performance.now()});
+    if(explicitStarts.length>512)explicitStarts.shift();
     const response = await fetch(url, { ...init, headers, body: requestBody || init.body });
     status = response.status;
     responseText = await response.text();
@@ -579,7 +593,8 @@ export const meteredJsonFetch = async (url, { action = '', service = 'cloud_func
       responseBytes: bytes(responseText),
       durationMs: performance.now() - startedAt,
       serverUsage: result?.usage,
-      errorCode: status >= 400 ? safe(result?.error || result?.reason || result?.code || `http_${status}`) : '',
+      errorCode: status >= 400 || result?.ok === false ? safe(result?.errorCode || result?.error || result?.reason || result?.code || `http_${status}`) : '',
+      errorFingerprint: await errorFingerprint(status >= 400 || result?.ok === false ? result?.errorCode || result?.error || result?.reason || result?.code || '' : ''),
       retryAfterMs: responseRetryAfterMs(response),
       initiator,
       concurrentAtStart,
@@ -700,6 +715,7 @@ export const getCloudUsageSnapshot = () => {
       rounding: 'ceil_for_display_only',
       excludes: ['unreported YDB RU and background server invocations', 'function compute/memory/billing rounding', 'logging', 'storage capacity', 'Cloud.ru tariffs', 'unobserved server traffic', 'free tiers and discounts', 'unseen worker/P2P traffic'] },
     windowMs: WINDOW_MS,
+    observationCoverage: { httpResourceTiming: typeof PerformanceObserver !== 'undefined', unknownHosts: true, urlBodiesStored: false, queryStringsStored: false, webRtcPacketBytes: false, otherOriginsIframes: false, workerRequestsRequireExplicitReporting: true },
     observedFromAt,
     observedUntilAt,
     observedWindowMs: Math.max(0,observedUntilAt-observedFromAt),
@@ -926,8 +942,13 @@ const classifyHost = host => {
 const observeMediaEntry = async entry => {
   let url;
   try { url = new URL(entry.name, location.href); } catch { return; }
-  const service = classifyHost(url.hostname);
-  if (!service || service === 'cloud_functions') return; // meteredJsonFetch is authoritative
+  if (!['http:','https:'].includes(url.protocol)) return;
+  const service = classifyHost(url.hostname) || 'unclassified';
+  if (service === 'cloud_functions') {
+    const start = number(entry.startTime);
+    const index = explicitStarts.findIndex(item => item.endpoint === url.origin + url.pathname && start >= item.at - 2 && start <= item.at + 1000);
+    if (index >= 0) { explicitStarts.splice(index,1); return; } // explicit wrapper owns this request
+  }
   // SW messages are authoritative for cache/network; page RT cannot expose its subrequests.
   if (number(entry.workerStart) > 0) return;
   const media = /\.(mp3|ogg|m4a|aac|flac)(?:$|[?#])/i.test(url.href);
@@ -946,6 +967,8 @@ const observeMediaEntry = async entry => {
     responseBytes: cached ? 0 : encoded || transfer,
     transferSize: transfer, encodedBodySize: encoded,
     unknownBytes: !transfer && !encoded, rangeRequest: Number(entry.responseStatus) === 206,
+    resourceKey: await resourceKey(url.origin + url.pathname),
+    initiator: safe(entry.initiatorType || 'other').slice(0,40),
     durationMs: number(entry.duration), estimated: true, source: 'resource_timing'
   });
 };
