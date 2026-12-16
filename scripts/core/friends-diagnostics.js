@@ -1,3 +1,4 @@
+import { getSessionAttentionDiagnostics } from './game-session-attention.js';
 const rows = [];
 let verbose = false;
 export const traceFriends = (stage, info = {}) => {
@@ -6,5 +7,11 @@ export const traceFriends = (stage, info = {}) => {
   if(verbose) console.debug('[Friends]',row);
   return row;
 };
-export const getFriendsDiagnostics = () => ({version:2,capacity:500,events:rows.map(row=>({...row}))});
+const summarizeRequests=()=>{
+ const actions={};for(const row of rows){if(!['rpc_end','rpc_error','rpc_start'].includes(row.stage)||!row.action)continue;
+ const a=actions[row.action]||(actions[row.action]={starts:0,completed:0,errors:0,totalMs:0,maxMs:0});
+ if(row.stage==='rpc_start'){a.starts++;continue;}a.completed++;if(row.outcome==='error'||row.stage==='rpc_error')a.errors++;a.totalMs+=row.durationMs;a.maxMs=Math.max(a.maxMs,row.durationMs);
+ }return {scope:'last_500_friends_events_not_global_network',actions:Object.fromEntries(Object.entries(actions).map(([k,a])=>[k,{...a,averageMs:a.completed?Math.round(a.totalMs/a.completed):0}]))};
+};
+export const getFriendsDiagnostics = () => ({version:3,sessionRecovery:getSessionAttentionDiagnostics(),requestSummary:summarizeRequests(),capacity:500,events:rows.map(row=>({...row}))});
 window.FriendsDiagnostics={snapshot:getFriendsDiagnostics,verbose(value=true){verbose=!!value;},clear(){rows.length=0;}};

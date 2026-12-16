@@ -47,11 +47,11 @@ module.exports = function privateInvites(d) {
     const cursor=safe(body.cursor);if(cursor&&!cursor.startsWith(prefix))throw new Error('private_invite_cursor_invalid');
     const rows=await kvPrefixOrdered(prefix,50,cursor);
     const records=await kvGetBatch(rows.map(r=>key(payload(r).id)));
-    const candidates=[...records.values()].map(payload).filter(v=>v.id&&[v.from,v.to].includes(p)&&!terminal.has(v.status)&&v.expiresAt>now());
+    const candidates=[...records.values()].map(payload).filter(v=>v.id&&[v.from,v.to].includes(p)&&v.expiresAt>now()&&(!terminal.has(v.status)||(['cancelled','declined'].includes(v.status)&&now()-Number(v.updatedAt||v.createdAt)<600000)));
     const rooms=await kvGetBatch(candidates.filter(v=>v.roomId).map(v=>`room:${v.roomId}`));
     const latest=new Map();
     for(const v of candidates){
-      if(v.roomId){const rr=rooms.get(`room:${v.roomId}`),room=payload(rr);
+      if(v.roomId&&!terminal.has(v.status)){const rr=rooms.get(`room:${v.roomId}`),room=payload(rr);
         if(!rr||room.status==='closed'||(room.idleDeadlineAt&&room.idleDeadlineAt<=now())||(!room.guestPlayerId&&Number(v.connectUntil||0)<=now()))continue;
       }
       const old=latest.get(v.from);if(!old||Number(v.createdAt)>Number(old.createdAt)||(v.createdAt===old.createdAt&&v.id>old.id))latest.set(v.from,v);
