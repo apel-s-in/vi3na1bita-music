@@ -268,6 +268,8 @@ self.addEventListener('push', e => {
     const message = {
       type: 'PUSH_NOTIFICATION_RECEIVED',
       kind,
+      url,
+      inviteId: kind === 'GAME_INVITE_V2' ? new URL(url, self.registration.scope).searchParams.get('gameInvite') || '' : '',
       fromFriendId: String(data.fromFriendId || ''),
       gameId: String(data.gameId || ''),
       msgId: String(data.msgId || ''),
@@ -275,7 +277,19 @@ self.addEventListener('push', e => {
       createdAt: Number(data.createdAt || Date.now())
     };
     const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    clientsList.forEach(client => client.postMessage(message));
+    if (kind === 'GAME_INVITE_V2') {
+      const visible = clientsList.filter(client => client.visibilityState === 'visible');
+      const delivered = await Promise.all(visible.map(client => new Promise(resolve => {
+        const channel = new MessageChannel();
+        let settled = false;
+        const finish = ok => {if(settled)return;settled=true;clearTimeout(timer);channel.port1.close();resolve(ok);};
+        const timer = setTimeout(() => finish(false), 800);
+        channel.port1.onmessage = event => finish(event.data?.received === true);
+        try { client.postMessage(message, [channel.port2]); } catch {finish(false);}
+      })));
+      if (delivered.some(Boolean)) return;
+      clientsList.filter(client => client.visibilityState !== 'visible').forEach(client => client.postMessage(message));
+    } else clientsList.forEach(client => client.postMessage(message));
     await self.registration.showNotification(title, {
       body,
       icon: './icons/icon-192.png',

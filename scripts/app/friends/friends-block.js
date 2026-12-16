@@ -308,7 +308,7 @@ const startPrivateInvite=async result=>{
 const showPrivateInvitePush=async push=>{
  if(!push?.inviteId)return;
  shownGameInvites.add(push.inviteId);if(shownGameInvites.size>200)shownGameInvites.delete(shownGameInvites.values().next().value);
- try{const result=await _core.getGameInvite(push.inviteId);if(result?.invite)await showPrivateInvite(result.invite);}
+ try{const result=await _core.getGameInvite(push.inviteId);if(result?.invite){if(inviteSeen.get(result.invite.id)===result.invite.revision)return;inviteSeen.set(result.invite.id,result.invite.revision);await showPrivateInvite(result.invite);}}
  catch{W.NotificationSystem?.warning?.('Приглашение уже недоступно. Откройте вкладку «Приглашения» в разделе «Друзья».');}
 };
 let inviteAwaitingResponse=false;
@@ -784,6 +784,15 @@ export const mountFriendsBlock = async ({ container } = {}) => {
     const onSwPushClick = async event => {
       const data = event.data || {};
       if (data.type === 'PUSH_NOTIFICATION_RECEIVED') {
+        if (data.kind === 'GAME_INVITE_V2') {
+          if(D.hidden || !_core?.isReady?.())return;
+          let id=String(data.inviteId||'');
+          try {const url=new URL(data.url||W.location.href,W.location.href);if(url.origin===W.location.origin)id=id||url.searchParams.get('gameInvite')||'';}catch{}
+          if(!/^pi_[A-Za-z0-9_-]+$/.test(id))return;
+          event.ports?.[0]?.postMessage({received:true});
+          await showPrivateInvitePush({inviteId:id});
+          return;
+        }
         if (['FRIENDS_CHANGED', 'FRIEND_ADDED', 'FRIEND_REMOVED'].includes(String(data.kind || ''))) {
           _core?.invalidateFriendsSnapshot?.(`webpush:${data.kind}`);
           if (isFriendsRuntimeActive()) _ui?.refresh?.({ force: true });
