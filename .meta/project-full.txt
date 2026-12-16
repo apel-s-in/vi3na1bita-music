@@ -1819,7 +1819,7 @@ const cachedStatic = async (request, mirrored) => {
 self.addEventListener('install', e => e.waitUntil((async () => {
   const cache = await caches.open(CORE_CACHE);
   // 20261210-invite-idle-13: same cache namespace, refresh patched modules and fill only missing shell entries.
-  const gamePatchAssets = new Set(["./scripts/app/games/bridge-host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/social-session.js"].map(norm)); // 20261214-stability-14
+  const gamePatchAssets = new Set(["./scripts/app/games/bridge-host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/friends-diagnostics.js", "./scripts/core/invite-center.js", "./scripts/app/friends/friends-block.js", "./scripts/core/social-session.js"].map(norm)); // 20261216-session-27
   const assets = [];
   for (const asset of new Set(STATIC_ASSETS)) {
     if (gamePatchAssets.has(norm(asset)) || !(await cache.match(new Request(norm(asset))))) assets.push(asset);
@@ -1909,7 +1909,7 @@ self.addEventListener('fetch', e => {
   })());
 
   // Refresh only the updated control modules; preserve media/audio cache namespaces.
-  const inviteModules = new Set(['/scripts/app.js','/scripts/core/social-session.js','/scripts/core/cloud-usage-meter.js','/scripts/core/friends-diagnostics.js','/scripts/app/friends/friends-block.js','/scripts/app/friends/invite-entry.js','/Friends/friends-core.js','/Friends/friends-ui.js']);
+  const inviteModules = new Set(['/scripts/app.js','/scripts/core/social-session.js','/scripts/core/cloud-usage-meter.js','/scripts/core/friends-diagnostics.js','/scripts/app/friends/friends-block.js','/scripts/app/friends/invite-entry.js','/Friends/friends-core.js','/Friends/friends-ui.js','/Friends/game-recovery-ui.js','/scripts/core/invite-center.js']);
   if(url.origin===self.location.origin && inviteModules.has(url.pathname)) return e.respondWith((async()=>{
     const cache=await caches.open(CORE_CACHE), key=new Request(norm(url.href));
     try {const response=await fetch(new Request(req,{cache:'no-cache'}));if(response.ok)await cache.put(key,response.clone());return response;}
@@ -10496,8 +10496,8 @@ const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
 const FRIENDS_BUILD = '9.6.26';
-const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-ru-step4`;
-const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}`;
+const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-session27`;
+const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-session27`;
 let _socialSessionRetryAt = 0;
 let _core = null;
 let _ui = null;
@@ -10790,7 +10790,7 @@ const showPrivateInvite=async inv=>{
  if(directInviteLock===inv.id && ['accepted','starting'].includes(inv.status)){inviteUi?.showLoading?.();return true;}
  if(directInviteActive() && directInviteLock!==inv.id)return false;
  const role=inv.role||(_core.identity?.friendId===inv.from?'sender':'recipient');
- if(!inviteUi){const {createInviteCenter}=await import('../../core/invite-center.js?v=session-attention-1');inviteUi=createInviteCenter({core:_core,onChat:id=>openFriendsChat(id),onAccept:rememberDirectInvite,onAccepted:async inv=>{await continueDirectInvite(inv);if(!directInviteOpened.has(inv.id)){inviteUi?.showLoading?.();clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,250);}},onCancelIntent:inv=>{directInviteIntents.delete(inv.id);directInviteFastUntil.delete(inv.id);if(directInviteLock===inv.id)directInviteLock='';},onStart:async result=>{const inv=result?.invite||result;if(!inv?.id)return;if(directInviteOpened.has(inv.id))return;rememberDirectInvite(inv);await continueDirectInvite(inv);}});}
+ if(!inviteUi){const {createInviteCenter}=await import('../../core/invite-center.js?v=session27');inviteUi=createInviteCenter({core:_core,onChat:id=>openFriendsChat(id),onAccept:rememberDirectInvite,onAccepted:async inv=>{await continueDirectInvite(inv);if(!directInviteOpened.has(inv.id)){inviteUi?.showLoading?.();clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,250);}},onCancelIntent:inv=>{directInviteIntents.delete(inv.id);directInviteFastUntil.delete(inv.id);if(directInviteLock===inv.id)directInviteLock='';},onStart:async result=>{const inv=result?.invite||result;if(!inv?.id)return;if(directInviteOpened.has(inv.id))return;rememberDirectInvite(inv);await continueDirectInvite(inv);}});}
  inviteUi.show(inv,role);if(['pending','accepted','starting'].includes(inv.status)){inviteAwaitingResponse=true;clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,isDirectInviteBurst()?1500+Math.random()*250:30000+Math.random()*3000);}inviteBroadcast('show',{id:inv.id,role});return true;
 };
 const startPrivateInvite=async result=>{
@@ -19868,7 +19868,7 @@ if(D.readyState==='loading')D.addEventListener('DOMContentLoaded',init);else ini
 import { getYdbServerCosts } from './ydb-server-cost-import.js';
 import { getBattleJournal } from './battle-journal.js';
 import { getFriendsDiagnostics } from './friends-diagnostics.js';
-const gameSafeCodes = new Set(["ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
+const gameSafeCodes = new Set(["self_friend_forbidden","friendship_required","friend_required","friends_identity_required","friends_identity_changed","game_draft_room_mismatch","game_resume_room_mismatch","game_reset_room_mismatch","game_draft_conflict","game_resume_conflict","account_game_owned_elsewhere","account_game_slot_required","ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
 // Local bounded game diagnostics. Never stores RPC bodies, SDP, candidates or identifiers.
 const gameEvents = [];
 const GAME_STORAGE = 'vi3:game-diagnostics:v3';
@@ -19985,6 +19985,7 @@ const correlationKey = () => `cu_${crypto.randomUUID().replace(/-/g, '')}`;
 
 // Persist only known machine codes/categories, never raw server messages or bodies.
 const knownErrorCodes = new Set([
+  "self_friend_forbidden","friendship_required","friend_required","friends_identity_required","friends_identity_changed","game_draft_room_mismatch","game_resume_room_mismatch","game_reset_room_mismatch","game_draft_conflict","game_resume_conflict","account_game_owned_elsewhere","account_game_slot_required",
   'account_game_owned_elsewhere', 'account_game_already_active', 'account_game_slot_required', 'account_game_claim_conflict', 'game_instance_required', 'game_resume_conflict', 'room_closed', 'room_expired', 'ranked_settlement_pending', 'game_reset_confirmation_required', 'private_invite_not_found', 'private_invite_player_busy', 'private_invite_conflict', 'private_invite_not_ready', 'private_invite_slot_missing', 'private_invite_wrong_state', 'private_invite_start_in_progress', 'private_invite_expired', 'private_invite_unavailable', 'private_invite_reminder_cooldown', 'private_invite_already_starting',
   'resource_exhausted', 'overloaded', 'capacity_limit', 'too_many_requests',
   'timeout', 'unavailable', 'network_error', 'aborted', 'unclassified_error',
@@ -20027,6 +20028,12 @@ const percentile = (values, fraction) => {
   return sorted.length ? Math.round(sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)]) : 0;
 };
 
+const errorFingerprint = async value => {
+  if (!globalThis.crypto?.subtle) return '';
+  if (!value || normalizeErrorCode(value) !== 'unclassified_error') return '';
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(String(value).slice(0,8192)));
+  return [...new Uint8Array(digest)].map(value=>value.toString(16).padStart(2,'0')).join('').slice(0,32);
+};
 const resourceKey = async value => {
   const url = new URL(String(value || ''), location.href);
   url.hash = '';
@@ -20035,6 +20042,7 @@ const resourceKey = async value => {
 };
 const empty = () => ({ version: VERSION, windowMs: WINDOW_MS, startedAt: Date.now(), updatedAt: 0, events: [], droppedEvents: 0, persistenceErrors: 0 });
 let state = readState();
+const explicitStarts = [];
 let inFlight = 0;
 let maxInFlight = 0;
 let saveTimer = 0;
@@ -20144,6 +20152,7 @@ const keyOf = row => [
   safe(row.service),
   safe(row.operation),
   safe(row.action || row.host),
+  ...(row.source === 'resource_timing' ? [safe(row.host),safe(row.resourceKey)] : []),
   row.cached ? 'cache' : 'network',
   row.suppressed ? safe(row.suppressionReason) : ''
 ].join(':');
@@ -20155,6 +20164,7 @@ const aggregateEvents = events => {
     const row = map.get(key) || {
       service: item.service,
       operation: item.operation,
+      resourceKey: item.resourceKey || '', source: item.source || '',
       action: item.action,
       host: item.host,
       suppressed: item.suppressed === true,
@@ -20362,10 +20372,11 @@ const recordUsageUnsafe = row => {
     suppressionReason: safe(row?.suppressionReason),
     serverUsagePresent: !!rawServerUsage && typeof rawServerUsage === 'object',
     serverUsage: normalizeServerUsage(rawServerUsage),
-    initiator: safe(row?.initiator || captureInitiator(row?.stack)),
+    initiator: safe(row?.initiator || (row?.source === 'resource_timing' ? 'resource_timing' : row?.action ? classifyCloudUsage(row) : 'unknown')).slice(0,80),
     concurrentAtStart: Math.floor(number(row?.concurrentAtStart)),
     context: row?.context && typeof row.context === 'object' ? { ...runtimeContext(), ...row.context } : runtimeContext(),
     errorCode: normalizeErrorCode(row?.errorCode),
+    errorFingerprint: /^[a-f0-9]{32}$/.test(String(row?.errorFingerprint||'')) ? row.errorFingerprint : '',
     retryAfterMs: Math.floor(number(row?.retryAfterMs)),
     at: Math.floor(number(row?.at) || Date.now())
   };
@@ -20428,6 +20439,9 @@ export const meteredJsonFetch = async (url, { action = '', service = 'cloud_func
   let status = 0;
   let responseText = '';
   try {
+    const target = new URL(url,location.href);
+    explicitStarts.push({endpoint:target.origin+target.pathname,at:performance.now()});
+    if(explicitStarts.length>512)explicitStarts.shift();
     const response = await fetch(url, { ...init, headers, body: requestBody || init.body });
     status = response.status;
     responseText = await response.text();
@@ -20446,7 +20460,8 @@ export const meteredJsonFetch = async (url, { action = '', service = 'cloud_func
       responseBytes: bytes(responseText),
       durationMs: performance.now() - startedAt,
       serverUsage: result?.usage,
-      errorCode: status >= 400 ? safe(result?.error || result?.reason || result?.code || `http_${status}`) : '',
+      errorCode: status >= 400 || result?.ok === false ? safe(result?.errorCode || result?.error || result?.reason || result?.code || `http_${status}`) : '',
+      errorFingerprint: await errorFingerprint(status >= 400 || result?.ok === false ? result?.errorCode || result?.error || result?.reason || result?.code || '' : ''),
       retryAfterMs: responseRetryAfterMs(response),
       initiator,
       concurrentAtStart,
@@ -20567,6 +20582,7 @@ export const getCloudUsageSnapshot = () => {
       rounding: 'ceil_for_display_only',
       excludes: ['unreported YDB RU and background server invocations', 'function compute/memory/billing rounding', 'logging', 'storage capacity', 'Cloud.ru tariffs', 'unobserved server traffic', 'free tiers and discounts', 'unseen worker/P2P traffic'] },
     windowMs: WINDOW_MS,
+    observationCoverage: { httpResourceTiming: typeof PerformanceObserver !== 'undefined', unknownHosts: true, urlBodiesStored: false, queryStringsStored: false, webRtcPacketBytes: false, otherOriginsIframes: false, workerRequestsRequireExplicitReporting: true },
     observedFromAt,
     observedUntilAt,
     observedWindowMs: Math.max(0,observedUntilAt-observedFromAt),
@@ -20793,8 +20809,13 @@ const classifyHost = host => {
 const observeMediaEntry = async entry => {
   let url;
   try { url = new URL(entry.name, location.href); } catch { return; }
-  const service = classifyHost(url.hostname);
-  if (!service || service === 'cloud_functions') return; // meteredJsonFetch is authoritative
+  if (!['http:','https:'].includes(url.protocol)) return;
+  const service = classifyHost(url.hostname) || 'unclassified';
+  if (service === 'cloud_functions') {
+    const start = number(entry.startTime);
+    const index = explicitStarts.findIndex(item => item.endpoint === url.origin + url.pathname && start >= item.at - 2 && start <= item.at + 1000);
+    if (index >= 0) { explicitStarts.splice(index,1); return; } // explicit wrapper owns this request
+  }
   // SW messages are authoritative for cache/network; page RT cannot expose its subrequests.
   if (number(entry.workerStart) > 0) return;
   const media = /\.(mp3|ogg|m4a|aac|flac)(?:$|[?#])/i.test(url.href);
@@ -20813,6 +20834,8 @@ const observeMediaEntry = async entry => {
     responseBytes: cached ? 0 : encoded || transfer,
     transferSize: transfer, encodedBodySize: encoded,
     unknownBytes: !transfer && !encoded, rangeRequest: Number(entry.responseStatus) === 206,
+    resourceKey: await resourceKey(url.origin + url.pathname),
+    initiator: safe(entry.initiatorType || 'other').slice(0,40),
     durationMs: number(entry.duration), estimated: true, source: 'resource_timing'
   });
 };
@@ -21159,10 +21182,11 @@ window.FavoritesManager = Favorites;
 //=================================================
 // FILE: /scripts/core/friends-diagnostics.js
 import { getSessionAttentionDiagnostics } from './game-session-attention.js';
+const safeRecoveryCodes = new Set(["self_friend_forbidden", "friendship_required", "friend_required", "friends_identity_required", "friends_identity_changed", "game_draft_room_mismatch", "game_resume_room_mismatch", "game_reset_room_mismatch", "game_draft_conflict", "game_resume_conflict", "account_game_owned_elsewhere", "account_game_slot_required"]);
 const rows = [];
 let verbose = false;
 export const traceFriends = (stage, info = {}) => {
-  const row = {at:Date.now(),stage:String(stage).slice(0,60),action:String(info.action || '').slice(0,64),outcome:String(info.outcome || '').slice(0,64),durationMs:Math.round(Number(info.durationMs)||0),source:String(info.source || '').slice(0,64),status:Number(info.status)||0,code:/^(?:private_invite_|account_game_|room_|game_|chat_|crypto_)[a-z0-9_]{1,80}$/.test(String(info.code||''))?String(info.code):''};
+  const row = {at:Date.now(),stage:String(stage).slice(0,60),action:String(info.action || '').slice(0,64),outcome:String(info.outcome || '').slice(0,64),durationMs:Math.round(Number(info.durationMs)||0),source:String(info.source || '').slice(0,64),status:Number(info.status)||0,code:safeRecoveryCodes.has(String(info.code||'').split(': ').pop())?String(info.code).split(': ').pop():/^(?:private_invite_|account_game_|room_|game_|chat_|crypto_)[a-z0-9_]{1,80}$/.test(String(info.code||''))?String(info.code):''};
   rows.push(row); if(rows.length>500) rows.splice(0,rows.length-500);
   if(verbose) console.debug('[Friends]',row);
   return row;
@@ -21230,12 +21254,12 @@ export function createInviteCenter({core,onChat=()=>{},onAccept=()=>{},onCancelI
  const show=(invite,role=invite?.role||'recipient')=>{
   if(!invite?.id)return false;currentId=invite.id;if(!document.getElementById('private-invite-css')){const style=document.createElement('style');style.id='private-invite-css';style.textContent='.vi3-invite-overlay{position:fixed;inset:0;z-index:100010;background:#000a;display:grid;place-items:center;padding:16px}.vi3-invite-card{width:min(430px,100%);background:#20202d;color:#fff;border:1px solid #ffffff22;border-radius:18px;padding:20px;box-sizing:border-box}.vi3-invite-card header{display:flex;gap:12px;align-items:center}.vi3-invite-card header div{flex:1;min-width:0;overflow-wrap:anywhere}.vi3-invite-card header{gap:7px}.vi3-invite-card header [data-close]{min-width:34px;width:34px}.vi3-invite-card{max-height:calc(100dvh - 32px);overflow-y:auto}.vi3-invite-card [data-status]{line-height:1.5;font-size:14px}.vi3-invite-card small{display:block;opacity:.6}.vi3-invite-card header button{padding:8px 10px;min-width:70px;font-size:12px;font-weight:800}.vi3-invite-card button{border:1px solid #ffffff33;border-radius:10px;background:#ffffff11;color:inherit;cursor:pointer}.vi3-invite-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;margin:16px 0}.vi3-invite-actions button,.vi3-invite-card [data-chat]{width:100%;min-height:44px;box-sizing:border-box}.vi3-invite-card .vf-primary{background:#6550c9}';document.head.append(style);}close();const card=document.createElement('div');card.className='vf-modal-ov vi3-invite-overlay';card.innerHTML=`<section class="vf-modal vi3-invite-card" role="dialog" aria-modal="true"><header><span>🎮</span><div><b>${esc(role==='sender'?invite.toName||'Игрок':invite.fromName||'Друг')}</b><small>${esc(invite.gameId==='war_hearts'?'Война сердец':invite.gameId||'Игра')}</small></div><button type="button" data-min aria-label="Свернуть приглашение">Свернуть</button><button type="button" data-close aria-label="Закрыть">×</button></header><p data-status></p><div class="vi3-invite-actions"></div><button type="button" data-chat>Перейти в чат</button></section>`;document.body.append(card);root=card;
   const status=card.querySelector('[data-status]'),actions=card.querySelector('.vi3-invite-actions');status.textContent=(invite.status==='pending'?(role==='sender'?'Приглашение отправлено. Друг должен нажать «Играть».':'Вас приглашают в «Войну Сердец». Нажмите «Играть», чтобы подтвердить участие.'):invite.status==='accepted'?(role==='sender'?'Друг согласился. Нажмите «Начать игру».':'Вы согласились. Ожидаем команды «Начать игру» от отправителя.'):invite.status==='ready'?'Оба игрока подтвердили участие. Откройте игру. Если она уже открыта — вернитесь в неё.':labels[invite.status]||'Приглашение');
-  const action=(title,op,primary=false)=>{const b=document.createElement('button');b.type='button';b.textContent=title;if(primary)b.classList.add('vf-primary');b.onclick=async()=>{b.disabled=true;try{if(op==='accept'){onAccept(invite);showLoading();}if(op==='connect'){await onStart({invite});close();return;}if(op==='invite_again'){const fresh=await core.createGameInvite({toFriendId:invite.to,gameId:invite.gameId,requestId:`retry_${crypto.randomUUID?.()||`${Date.now()}_${Math.random().toString(36).slice(2)}`}`});if(!fresh?.invite)throw new Error('private_invite_create_failed');onAccept(fresh.invite);show(fresh.invite,'sender');return;}if(op==='block'){await core.setGameInviteBlock(invite.role==='sender'?invite.to:invite.from,true);close();return;}const r=await core.respondGameInvite(invite.id,op);if(['cancel','decline'].includes(op)){onCancelIntent(r.invite||invite);close();return;}if(op==='accept'){if(!r?.invite)throw new Error('private_invite_response_missing');await onAccepted(r.invite);return;}if(op==='start'&&r.invite){close();await onStart(r);}else if(r.invite)show(r.invite,role);}catch(e){if(op==='accept'){onCancelIntent(invite);show(invite,role);}const errorStatus=root?.querySelector('[data-status]')||status;errorStatus.textContent=({private_invite_player_busy:'Игрок уже участвует в другой игре.',private_invite_unavailable:'Приглашение недоступно или заблокировано.',private_invite_expired:'Время приглашения истекло.',private_invite_conflict:'Состояние обновилось в другой вкладке. Обновите список.'}[e.message]||'Не удалось выполнить действие. Повторите попытку.');}finally{b.disabled=false;}};actions.append(b);};
+  const action=(title,op,primary=false)=>{const b=document.createElement('button');b.type='button';b.textContent=title;if(primary)b.classList.add('vf-primary');b.onclick=async()=>{b.disabled=true;try{if(op==='accept'){onAccept(invite);showLoading();}if(op==='connect'){await onStart({invite});close();return;}if(op==='reset'){if(!invite.roomId)throw new Error('game_reset_room_required');if(!confirm('Отменить подготовку этой комнаты? Начавшийся бой удалить нельзя; возврат ставки проверяет сервер.'))return;await core.resetWaitingGame({confirm:true,roomId:invite.roomId||''});onCancelIntent(invite);close();return;}if(op==='invite_again'){const fresh=await core.createGameInvite({toFriendId:invite.to,gameId:invite.gameId,requestId:`retry_${crypto.randomUUID?.()||`${Date.now()}_${Math.random().toString(36).slice(2)}`}`});if(!fresh?.invite)throw new Error('private_invite_create_failed');onAccept(fresh.invite);show(fresh.invite,'sender');return;}if(op==='block'){await core.setGameInviteBlock(invite.role==='sender'?invite.to:invite.from,true);close();return;}const r=await core.respondGameInvite(invite.id,op);if(['cancel','decline'].includes(op)){onCancelIntent(r.invite||invite);close();return;}if(op==='accept'){if(!r?.invite)throw new Error('private_invite_response_missing');await onAccepted(r.invite);return;}if(op==='start'&&r.invite){close();await onStart(r);}else if(r.invite)show(r.invite,role);}catch(e){if(op==='accept'){onCancelIntent(invite);show(invite,role);}const errorStatus=root?.querySelector('[data-status]')||status;errorStatus.textContent=({private_invite_player_busy:'Игрок уже участвует в другой игре.',private_invite_unavailable:'Приглашение недоступно или заблокировано.',private_invite_expired:'Время приглашения истекло.',private_invite_conflict:'Состояние обновилось в другой вкладке. Обновите список.'}[e.message]||'Не удалось выполнить действие. Повторите попытку.');}finally{b.disabled=false;}};actions.append(b);};
   if(role==='recipient'&&['pending','deferred'].includes(invite.status)){action('Играть','accept',true);action('Отложить на 10 минут','defer');action('Отклонить','decline');}
   if((role==='recipient'&&invite.status==='accepted')||invite.status==='starting'){showLoading();return true;}
   if(role==='sender'){if(invite.status==='accepted')action('Начать игру','start',true);if(['pending','deferred'].includes(invite.status))action('Напомнить другу','remind');if(['pending','accepted','deferred'].includes(invite.status))action('Отменить','cancel');}
   if(role==='sender'&&['cancelled','declined'].includes(invite.status)){status.textContent=invite.status==='declined'?'Друг отклонил приглашение. Можно предложить сыграть ещё раз или написать ему.':'Друг отменил приглашение. Можно предложить сыграть ещё раз или написать ему.';action('Предложить ещё раз','invite_again',true);}
-  if(invite.status==='ready')action(role==='sender'?'Открыть игру':'Подключиться','connect',true);if(role==='recipient'&&['pending','deferred'].includes(invite.status))action('Заблокировать приглашения','block');
+  if(invite.status==='ready'){action(role==='sender'?'Открыть игру':'Подключиться','connect',true);action('Отменить подготовку / закрыть сеанс','reset');}if(role==='recipient'&&['pending','deferred'].includes(invite.status))action('Заблокировать приглашения','block');
   card.querySelector('[data-close]').onclick=close;card.querySelector('[data-min]').onclick=close;if(role==='sender'&&['cancelled','declined'].includes(invite.status))card.querySelector('[data-chat]').textContent='Написать другу';card.querySelector('[data-chat]').onclick=async()=>{close();await onChat(role==='sender'?invite.to:invite.from);};
   traceFriends('invite_modal',{outcome:'shown',source:'private-invite'});return true;
  };

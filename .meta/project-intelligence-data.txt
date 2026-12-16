@@ -3377,9 +3377,14 @@ async function actionGameResetWaiting(event, body) {
   if(body.roomId&&body.roomId!==active.roomId)throw rankedRpsError('game_reset_room_mismatch');
   const matchId=room.rankedMatchId||active.draft?.ranked?.matchId;
   if(matchId){
-    const match=payload(await kvGet(rankedMatchKey(matchId)));
+    let match=payload(await kvGet(rankedMatchKey(matchId)));
     if(match.matchId&&!match.participants?.includes(playerId))throw new Error('ranked_match_forbidden');
-    if(!match.matchId||!['settled','forfeited','disputed','aborted','refunded'].includes(match.status)||!['paid','refunded','not_required'].includes(match.economy?.status))throw rankedRpsError('ranked_settlement_pending');
+    if (match.matchId && ['pending','forfeit_pending'].includes(match.status) && !roomLifecycle.started(match)) {
+      match = await expireRankedPreparation(matchId, {cancel:true,actorId:playerId});
+    } else if (match.matchId && (isRankedTerminal(match.status) || match.status === 'settling') && !['paid','refunded','not_required'].includes(match.economy?.status)) {
+      match = await reconcileRankedMatch(matchId);
+    }
+    if(!match.matchId||!isRankedTerminal(match.status)||!['paid','refunded','not_required'].includes(match.economy?.status))throw rankedRpsError('ranked_settlement_pending');
   }
   if (row && !isRoomViewer(room,playerId)) throw new Error('room_forbidden');
   if (row && room.status !== 'closed') {
@@ -3399,8 +3404,9 @@ async function actionGameDraft(event, body) {
     const roomRow=active.roomId?await kvGet(`room:${active.roomId}`):null,room=payload(roomRow);
     if(roomRow&&!isRoomViewer(room,playerId))throw new Error('room_forbidden');
     const matchId=room.rankedMatchId||active.draft?.ranked?.matchId||'';
-    const match=matchId?payload(await kvGet(rankedMatchKey(matchId))):{};
+    let match=matchId?payload(await kvGet(rankedMatchKey(matchId))):{};
     if(match.matchId&&!match.participants?.includes(playerId))throw new Error('ranked_match_forbidden');
+    if (match.matchId && ((!roomLifecycle.started(match) && ['pending','forfeit_pending'].includes(match.status) && (!roomRow || roomLifecycle.idleExpired(room,now()))) || ((isRankedTerminal(match.status) || match.status === 'settling') && !['paid','refunded','not_required'].includes(match.economy?.status)))) match = await reconcileRankedMatch(matchId);
     const finalMatch=['settled','forfeited','disputed','aborted','refunded'].includes(match.status);
     const finalEconomy=['paid','refunded','not_required'].includes(match.economy?.status);
     const canClear=!matchId||(!!match.matchId&&finalMatch&&finalEconomy);
@@ -3409,17 +3415,18 @@ async function actionGameDraft(event, body) {
       matchId,matchStatus:match.status||(matchId?'unknown':'not_started'),economyStatus:match.economy?.status||'unknown',
       result:match.settlement?.winnerId===playerId?'win':match.settlement?.loserId===playerId?'loss':'unknown',
       ratingDelta:finalMatch&&finalEconomy?(match.settlement?.winnerId===playerId?(Number.isFinite(match.settlement.winnerDelta)?match.settlement.winnerDelta:null):match.settlement?.loserId===playerId?(Number.isFinite(match.settlement.loserDelta)?match.settlement.loserDelta:null):null):null,
-      createdAt:Number(room.createdAt||active.claimedAt)||0,canClear,canResume:!!roomRow&&room.status!=='closed'&&!finalMatch,
+      createdAt:Number(room.createdAt||active.claimedAt)||0,canClear,canCancelPreparation:!!match.matchId&&['pending','forfeit_pending'].includes(match.status)&&!roomLifecycle.started(match),canResume:!!roomRow&&room.status!=='closed'&&!finalMatch,
       hasDraft:!!active.draft,counterpartId:counterpart||'',privateInviteId:room.privateInviteId||'',
       settlementConfirmed:!!match.matchId&&finalMatch&&finalEconomy};
     return {ok:true,draft:active.draft||null,roomId:active.roomId,recovery};
   }
   if(body.roomId !== active.roomId) throw new Error('game_draft_room_mismatch');
-  await assertAccountGame(playerId,active.roomId,body.instanceId);
+  if (!safe(body.instanceId) || active.instanceId !== safe(body.instanceId)) throw rankedRpsError('account_game_owned_elsewhere');
   const text=JSON.stringify(body.draft ?? null);
   if(text.length>260000) throw new Error('game_draft_too_large');
   const draft=JSON.parse(text);
   if(draft && draft.gameId !== body.gameId) throw new Error('game_draft_game_mismatch');
+  if (draft?.transport?.roomId && draft.transport.roomId !== active.roomId) throw rankedRpsError('game_draft_room_mismatch');
   if(!await kvCompareAndPut({row:slot,type:'activeGame',owner:playerId,data:{...active,draft}})) throw rankedRpsError('game_draft_conflict');
   return {ok:true};
 }
@@ -9534,7 +9541,7 @@ module.exports = function privateInvites(d) {
     if(!row||active.roomId!==v.roomId)throw new Error('private_invite_slot_missing');
     if(active.instanceId!==instance){if(active.instanceId!==`private:${v.id}` && body.resume!==true)throw new Error('account_game_owned_elsewhere');if(!await kvCompareAndPut({row,type:'activeGame',owner:p,data:{...active,instanceId:instance}}))throw new Error('private_invite_conflict');}
     await release(p,v.id);
-    return {ok:true,role:p===v.from?'host':'guest',roomId:v.roomId,roomSecret:v.roomSecret,hostPeerId:v.hostPeerId,guestPeerId:v.guestPeerId};
+    return {ok:true,role:p===v.from?'host':'guest',peerPlayerId:p===v.from?v.to:v.from,roomId:v.roomId,roomSecret:v.roomSecret,hostPeerId:v.hostPeerId,guestPeerId:v.guestPeerId};
   }
   async function blocks(event,body){const {playerId:p}=await requirePlayer(event,body);const prefix=`piBlock:${p}:`,cursor=safe(body.cursor);if(cursor&&!cursor.startsWith(prefix))throw new Error('private_invite_cursor_invalid');const rows=await kvPrefixOrdered(prefix,50,cursor);return {ok:true,items:rows.map(payload),cursor:rows.length===50?rows[rows.length-1].pk:''};}
   async function setBlock(event,body){const {playerId:p}=await requirePlayer(event,body),friendId=sanitizeId(body.friendId);if(!friendId||friendId===p)throw new Error('friend_required');
@@ -20824,8 +20831,8 @@ const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
 const FRIENDS_BUILD = '9.6.26';
-const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-ru-step4`;
-const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}`;
+const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-session27`;
+const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-session27`;
 let _socialSessionRetryAt = 0;
 let _core = null;
 let _ui = null;
@@ -21118,7 +21125,7 @@ const showPrivateInvite=async inv=>{
  if(directInviteLock===inv.id && ['accepted','starting'].includes(inv.status)){inviteUi?.showLoading?.();return true;}
  if(directInviteActive() && directInviteLock!==inv.id)return false;
  const role=inv.role||(_core.identity?.friendId===inv.from?'sender':'recipient');
- if(!inviteUi){const {createInviteCenter}=await import('../../core/invite-center.js?v=session-attention-1');inviteUi=createInviteCenter({core:_core,onChat:id=>openFriendsChat(id),onAccept:rememberDirectInvite,onAccepted:async inv=>{await continueDirectInvite(inv);if(!directInviteOpened.has(inv.id)){inviteUi?.showLoading?.();clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,250);}},onCancelIntent:inv=>{directInviteIntents.delete(inv.id);directInviteFastUntil.delete(inv.id);if(directInviteLock===inv.id)directInviteLock='';},onStart:async result=>{const inv=result?.invite||result;if(!inv?.id)return;if(directInviteOpened.has(inv.id))return;rememberDirectInvite(inv);await continueDirectInvite(inv);}});}
+ if(!inviteUi){const {createInviteCenter}=await import('../../core/invite-center.js?v=session27');inviteUi=createInviteCenter({core:_core,onChat:id=>openFriendsChat(id),onAccept:rememberDirectInvite,onAccepted:async inv=>{await continueDirectInvite(inv);if(!directInviteOpened.has(inv.id)){inviteUi?.showLoading?.();clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,250);}},onCancelIntent:inv=>{directInviteIntents.delete(inv.id);directInviteFastUntil.delete(inv.id);if(directInviteLock===inv.id)directInviteLock='';},onStart:async result=>{const inv=result?.invite||result;if(!inv?.id)return;if(directInviteOpened.has(inv.id))return;rememberDirectInvite(inv);await continueDirectInvite(inv);}});}
  inviteUi.show(inv,role);if(['pending','accepted','starting'].includes(inv.status)){inviteAwaitingResponse=true;clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,isDirectInviteBurst()?1500+Math.random()*250:30000+Math.random()*3000);}inviteBroadcast('show',{id:inv.id,role});return true;
 };
 const startPrivateInvite=async result=>{
@@ -28023,7 +28030,7 @@ export default window.AppActivity;
 import { getYdbServerCosts } from './ydb-server-cost-import.js';
 import { getBattleJournal } from './battle-journal.js';
 import { getFriendsDiagnostics } from './friends-diagnostics.js';
-const gameSafeCodes = new Set(["ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
+const gameSafeCodes = new Set(["self_friend_forbidden","friendship_required","friend_required","friends_identity_required","friends_identity_changed","game_draft_room_mismatch","game_resume_room_mismatch","game_reset_room_mismatch","game_draft_conflict","game_resume_conflict","account_game_owned_elsewhere","account_game_slot_required","ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
 // Local bounded game diagnostics. Never stores RPC bodies, SDP, candidates or identifiers.
 const gameEvents = [];
 const GAME_STORAGE = 'vi3:game-diagnostics:v3';
@@ -28140,6 +28147,7 @@ const correlationKey = () => `cu_${crypto.randomUUID().replace(/-/g, '')}`;
 
 // Persist only known machine codes/categories, never raw server messages or bodies.
 const knownErrorCodes = new Set([
+  "self_friend_forbidden","friendship_required","friend_required","friends_identity_required","friends_identity_changed","game_draft_room_mismatch","game_resume_room_mismatch","game_reset_room_mismatch","game_draft_conflict","game_resume_conflict","account_game_owned_elsewhere","account_game_slot_required",
   'account_game_owned_elsewhere', 'account_game_already_active', 'account_game_slot_required', 'account_game_claim_conflict', 'game_instance_required', 'game_resume_conflict', 'room_closed', 'room_expired', 'ranked_settlement_pending', 'game_reset_confirmation_required', 'private_invite_not_found', 'private_invite_player_busy', 'private_invite_conflict', 'private_invite_not_ready', 'private_invite_slot_missing', 'private_invite_wrong_state', 'private_invite_start_in_progress', 'private_invite_expired', 'private_invite_unavailable', 'private_invite_reminder_cooldown', 'private_invite_already_starting',
   'resource_exhausted', 'overloaded', 'capacity_limit', 'too_many_requests',
   'timeout', 'unavailable', 'network_error', 'aborted', 'unclassified_error',
@@ -28182,6 +28190,12 @@ const percentile = (values, fraction) => {
   return sorted.length ? Math.round(sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)]) : 0;
 };
 
+const errorFingerprint = async value => {
+  if (!globalThis.crypto?.subtle) return '';
+  if (!value || normalizeErrorCode(value) !== 'unclassified_error') return '';
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(String(value).slice(0,8192)));
+  return [...new Uint8Array(digest)].map(value=>value.toString(16).padStart(2,'0')).join('').slice(0,32);
+};
 const resourceKey = async value => {
   const url = new URL(String(value || ''), location.href);
   url.hash = '';
@@ -28190,6 +28204,7 @@ const resourceKey = async value => {
 };
 const empty = () => ({ version: VERSION, windowMs: WINDOW_MS, startedAt: Date.now(), updatedAt: 0, events: [], droppedEvents: 0, persistenceErrors: 0 });
 let state = readState();
+const explicitStarts = [];
 let inFlight = 0;
 let maxInFlight = 0;
 let saveTimer = 0;
@@ -28299,6 +28314,7 @@ const keyOf = row => [
   safe(row.service),
   safe(row.operation),
   safe(row.action || row.host),
+  ...(row.source === 'resource_timing' ? [safe(row.host),safe(row.resourceKey)] : []),
   row.cached ? 'cache' : 'network',
   row.suppressed ? safe(row.suppressionReason) : ''
 ].join(':');
@@ -28310,6 +28326,7 @@ const aggregateEvents = events => {
     const row = map.get(key) || {
       service: item.service,
       operation: item.operation,
+      resourceKey: item.resourceKey || '', source: item.source || '',
       action: item.action,
       host: item.host,
       suppressed: item.suppressed === true,
@@ -28517,10 +28534,11 @@ const recordUsageUnsafe = row => {
     suppressionReason: safe(row?.suppressionReason),
     serverUsagePresent: !!rawServerUsage && typeof rawServerUsage === 'object',
     serverUsage: normalizeServerUsage(rawServerUsage),
-    initiator: safe(row?.initiator || captureInitiator(row?.stack)),
+    initiator: safe(row?.initiator || (row?.source === 'resource_timing' ? 'resource_timing' : row?.action ? classifyCloudUsage(row) : 'unknown')).slice(0,80),
     concurrentAtStart: Math.floor(number(row?.concurrentAtStart)),
     context: row?.context && typeof row.context === 'object' ? { ...runtimeContext(), ...row.context } : runtimeContext(),
     errorCode: normalizeErrorCode(row?.errorCode),
+    errorFingerprint: /^[a-f0-9]{32}$/.test(String(row?.errorFingerprint||'')) ? row.errorFingerprint : '',
     retryAfterMs: Math.floor(number(row?.retryAfterMs)),
     at: Math.floor(number(row?.at) || Date.now())
   };
@@ -28583,6 +28601,9 @@ export const meteredJsonFetch = async (url, { action = '', service = 'cloud_func
   let status = 0;
   let responseText = '';
   try {
+    const target = new URL(url,location.href);
+    explicitStarts.push({endpoint:target.origin+target.pathname,at:performance.now()});
+    if(explicitStarts.length>512)explicitStarts.shift();
     const response = await fetch(url, { ...init, headers, body: requestBody || init.body });
     status = response.status;
     responseText = await response.text();
@@ -28601,7 +28622,8 @@ export const meteredJsonFetch = async (url, { action = '', service = 'cloud_func
       responseBytes: bytes(responseText),
       durationMs: performance.now() - startedAt,
       serverUsage: result?.usage,
-      errorCode: status >= 400 ? safe(result?.error || result?.reason || result?.code || `http_${status}`) : '',
+      errorCode: status >= 400 || result?.ok === false ? safe(result?.errorCode || result?.error || result?.reason || result?.code || `http_${status}`) : '',
+      errorFingerprint: await errorFingerprint(status >= 400 || result?.ok === false ? result?.errorCode || result?.error || result?.reason || result?.code || '' : ''),
       retryAfterMs: responseRetryAfterMs(response),
       initiator,
       concurrentAtStart,
@@ -28722,6 +28744,7 @@ export const getCloudUsageSnapshot = () => {
       rounding: 'ceil_for_display_only',
       excludes: ['unreported YDB RU and background server invocations', 'function compute/memory/billing rounding', 'logging', 'storage capacity', 'Cloud.ru tariffs', 'unobserved server traffic', 'free tiers and discounts', 'unseen worker/P2P traffic'] },
     windowMs: WINDOW_MS,
+    observationCoverage: { httpResourceTiming: typeof PerformanceObserver !== 'undefined', unknownHosts: true, urlBodiesStored: false, queryStringsStored: false, webRtcPacketBytes: false, otherOriginsIframes: false, workerRequestsRequireExplicitReporting: true },
     observedFromAt,
     observedUntilAt,
     observedWindowMs: Math.max(0,observedUntilAt-observedFromAt),
@@ -28948,8 +28971,13 @@ const classifyHost = host => {
 const observeMediaEntry = async entry => {
   let url;
   try { url = new URL(entry.name, location.href); } catch { return; }
-  const service = classifyHost(url.hostname);
-  if (!service || service === 'cloud_functions') return; // meteredJsonFetch is authoritative
+  if (!['http:','https:'].includes(url.protocol)) return;
+  const service = classifyHost(url.hostname) || 'unclassified';
+  if (service === 'cloud_functions') {
+    const start = number(entry.startTime);
+    const index = explicitStarts.findIndex(item => item.endpoint === url.origin + url.pathname && start >= item.at - 2 && start <= item.at + 1000);
+    if (index >= 0) { explicitStarts.splice(index,1); return; } // explicit wrapper owns this request
+  }
   // SW messages are authoritative for cache/network; page RT cannot expose its subrequests.
   if (number(entry.workerStart) > 0) return;
   const media = /\.(mp3|ogg|m4a|aac|flac)(?:$|[?#])/i.test(url.href);
@@ -28968,6 +28996,8 @@ const observeMediaEntry = async entry => {
     responseBytes: cached ? 0 : encoded || transfer,
     transferSize: transfer, encodedBodySize: encoded,
     unknownBytes: !transfer && !encoded, rangeRequest: Number(entry.responseStatus) === 206,
+    resourceKey: await resourceKey(url.origin + url.pathname),
+    initiator: safe(entry.initiatorType || 'other').slice(0,40),
     durationMs: number(entry.duration), estimated: true, source: 'resource_timing'
   });
 };
@@ -31829,7 +31859,7 @@ const cachedStatic = async (request, mirrored) => {
 self.addEventListener('install', e => e.waitUntil((async () => {
   const cache = await caches.open(CORE_CACHE);
   // 20261210-invite-idle-13: same cache namespace, refresh patched modules and fill only missing shell entries.
-  const gamePatchAssets = new Set(["./scripts/app/games/bridge-host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/social-session.js"].map(norm)); // 20261214-stability-14
+  const gamePatchAssets = new Set(["./scripts/app/games/bridge-host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/friends-diagnostics.js", "./scripts/core/invite-center.js", "./scripts/app/friends/friends-block.js", "./scripts/core/social-session.js"].map(norm)); // 20261216-session-27
   const assets = [];
   for (const asset of new Set(STATIC_ASSETS)) {
     if (gamePatchAssets.has(norm(asset)) || !(await cache.match(new Request(norm(asset))))) assets.push(asset);
@@ -31919,7 +31949,7 @@ self.addEventListener('fetch', e => {
   })());
 
   // Refresh only the updated control modules; preserve media/audio cache namespaces.
-  const inviteModules = new Set(['/scripts/app.js','/scripts/core/social-session.js','/scripts/core/cloud-usage-meter.js','/scripts/core/friends-diagnostics.js','/scripts/app/friends/friends-block.js','/scripts/app/friends/invite-entry.js','/Friends/friends-core.js','/Friends/friends-ui.js']);
+  const inviteModules = new Set(['/scripts/app.js','/scripts/core/social-session.js','/scripts/core/cloud-usage-meter.js','/scripts/core/friends-diagnostics.js','/scripts/app/friends/friends-block.js','/scripts/app/friends/invite-entry.js','/Friends/friends-core.js','/Friends/friends-ui.js','/Friends/game-recovery-ui.js','/scripts/core/invite-center.js']);
   if(url.origin===self.location.origin && inviteModules.has(url.pathname)) return e.respondWith((async()=>{
     const cache=await caches.open(CORE_CACHE), key=new Request(norm(url.href));
     try {const response=await fetch(new Request(req,{cache:'no-cache'}));if(response.ok)await cache.put(key,response.clone());return response;}
