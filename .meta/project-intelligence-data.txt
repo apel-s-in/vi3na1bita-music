@@ -143,7 +143,7 @@ F всегда относится к playing-context, а не к просто о
 [/scripts/app/showcase/] actions.js, edit.js, index.js, lyrics-search.js, modals.js, playlists.js, render.js, search.js, store.js
 [/scripts/ci/] generate-listen-catalog.mjs, generate-lyrics-index.mjs, generate-p2p-catalog.mjs, generate-track-profiles-index.mjs, lint-sw.mjs, normalize-track-profile.mjs, push-release.sh, sync-version.mjs, test-audio-sources.mjs, test-backup-coordinator.mjs, test-backup-scheduler.mjs, test-cloudru-worker.mjs, test-data-sources-browser.py, test-data-sources-real-worker.py, test-p2p.mjs, test-recommendation-score.mjs, test-stats-v5.mjs, test-track-similarity.mjs, validate-content.mjs, validate-contracts.mjs, validate-intel-profiles.mjs, validate-jsdelivr.mjs, validate-manifest.mjs
 [/scripts/ci/contracts/] backup-analytics.mjs
-[/scripts/core/] app-activity.js, audio-source-policy.js, bootstrap.js, cloud-usage-meter.js, config.js, device-context.js, device-identity.js, device-linking.js, device-profile.js, favorites-manager.js, friends-diagnostics.js, invite-center.js, social-session.js, static-media-catalog.js, static-media.js, timezone-policy.js, utils.js, yandex-auth.js, yandex-backup-v7.js
+[/scripts/core/] app-activity.js, audio-source-policy.js, battle-journal.js, bootstrap.js, cloud-usage-meter.js, config.js, device-context.js, device-identity.js, device-linking.js, device-profile.js, favorites-manager.js, friends-diagnostics.js, game-screen-wake.js, invite-center.js, social-session.js, static-media-catalog.js, static-media.js, timezone-policy.js, utils.js, yandex-auth.js, yandex-backup-v7.js
 [/scripts/e2e/] favorites.spec.js, player.spec.js, playwright.config.js, utils.js
 [/scripts/intel/] bootstrap.js, flags.js, roadmap.js
 [/scripts/intel/listener/] listener-profile.js
@@ -22114,6 +22114,8 @@ export default W.GalleryManager;
 
 //=================================================
 // FILE: /scripts/app/games/bridge-host.js
+import { createGameScreenWake } from '../../core/game-screen-wake.js';
+import { recordBattleAudit } from '../../core/battle-journal.js';
 import { recordGameDiagnostic } from '../../core/cloud-usage-meter.js';
 import { requestSocialAction } from '../../core/social-session.js';
 import { getConfirmedListeningStats } from '../../analytics/confirmed-listening-stats.js';
@@ -22287,6 +22289,8 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     [capabilities.war_hearts, 'war_hearts']
   ]);
   let alive = true;
+  let screenActive=false,gameCollapsed=false;
+  const gameWake=createGameScreenWake({onStatus:status=>send('GC_SCREEN_STATUS',{status})});
   const getCapabilityScope = payload => capabilityScopes.get(safe(payload?.capabilityToken)) || '';
   const requireCapability = (payload, allowedScopes) => {
     const scope = getCapabilityScope(payload);
@@ -22445,6 +22449,14 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     if (!alive || e.source !== iframe?.contentWindow) return;
     const d = e.data || {};
     if (d.kind !== 'vitrina:game' || d.bridgeId !== bridgeId) return;
+    if (d.type === 'GC_SCREEN_ACTIVE') {
+      try{requireCapability(d.payload,['war_hearts']);screenActive=d.payload?.active===true;gameWake.setActive(screenActive&&!gameCollapsed);}catch{}
+      return;
+    }
+    if (d.type === 'GC_MATCH_AUDIT') {
+      try{requireCapability(d.payload,['war_hearts']);recordBattleAudit(d.payload);}catch{}
+      return;
+    }
     if (d.type === 'GC_GAME_VISIBLE') {
       try { requireCapability(d.payload, ['war_hearts']); onState?.({state:'game_visible'}); } catch {}
       return;
@@ -22538,6 +22550,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       return;
     }
     if (d.type === 'GC_COLLAPSE_GAME') {
+      gameCollapsed=true;gameWake.setActive(false);
       publishGameActivity(true, 'collapsed_running', d.payload?.gameId || 'war_hearts');
       const host = document.querySelector('.gc-host.is-mounted');
       if (host) {
@@ -22598,11 +22611,11 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
           };
           // Re-handshake: если Safari/iOS выгрузил JS-state Башни, она заново получит bridgeId и gameId.
           post('GC_INIT', makeInitPayload({ gameId }));
-          post('GC_RESTORE_GAME', { gameId, at: Date.now() });
+          gameCollapsed=false;gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
           post('GC_SNAPSHOT', buildSnapshot({ config }));
           setTimeout(() => {
             post('GC_INIT', makeInitPayload({ gameId }));
-            post('GC_RESTORE_GAME', { gameId, at: Date.now() });
+            gameCollapsed=false;gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
             post('GC_SNAPSHOT', buildSnapshot({ config }));
           }, 160);
         };
@@ -22628,6 +22641,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       return;
     }
     if (d.type === 'GC_CLOSE') {
+      screenActive=false;gameWake.setActive(false);
       publishGameActivity(false, 'closed', d.payload?.gameId || '');
       try {
         W.eventLogger?.log?.('FEATURE_USED', 'global', { feature: 'game_center_close', revision: safe(config.revision || '') });
@@ -22650,6 +22664,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     bridgeId,
     sendSnapshot,
     destroy() {
+      gameWake.destroy();
       publishGameActivity(false, 'destroyed', '');
       alive = false;
       activeFriendsRequests.clear();
@@ -22665,7 +22680,7 @@ export default { createGameBridgeHost };
 //=================================================
 // FILE: /scripts/app/games/host.js
 import { requestSocialAction } from '../../core/social-session.js';
-import { createGameBridgeHost } from './bridge-host.js';
+import { createGameBridgeHost } from './bridge-host.js?rev=20261216-wake-recovery-1';
 const W = window;
 const esc = s => W.Utils?.escapeHtml?.(String(s || '')) || String(s || '');
 const fallbackConfig = { status: 'off', enterEnabled: false, title: 'Зал Витрины', eyebrow: 'Game Center', message: 'Раздел временно недоступен.', disabledReason: 'Вход закрыт.', buttonText: 'Войти', roomUrl: './Games/index.html', revision: 'fallback', bridgeVersion: 1 };
@@ -27800,6 +27815,7 @@ export default window.AppActivity;
 
 //=================================================
 // FILE: /scripts/core/cloud-usage-meter.js
+import { getBattleJournal } from './battle-journal.js';
 import { getFriendsDiagnostics } from './friends-diagnostics.js';
 const gameSafeCodes = new Set(["ydb_resource_exhausted", "ydb_query_error", "server_rate_limited", "social_server_backoff_active", "ranked_rps_commit_conflict", "ranked_rps_round_mismatch", "ranked_escrow_not_funded", "ranked_rps_match_not_pending", "ranked_rps_reveal_not_ready", "ranked_rps_reveal_mismatch", "ranked_rps_reveal_conflict", "ranked_rps_round_limit", "ranked_stake_match_not_pending", "wallet_insufficient_shards", "wallet_payout_lock_missing", "wallet_payout_balance_invalid", "wallet_stake_after_finalization", "wallet_settlement_direction_conflict", "ranked_preparation_expired", "room_preparation_expired", "room_closed", "room_not_found", "ranked_match_not_found", "ranked_match_economy_conflict", "ranked_settlement_conflict", "social_server_backoff_active", "game_rpc_backpressure", "game_rpc_expired", "server_settlement_pending", "ranked_rps_choice_unavailable", "game_recovery_in_progress"]);
 // Local bounded game diagnostics. Never stores RPC bodies, SDP, candidates or identifiers.
@@ -27884,6 +27900,7 @@ export const getGameDiagnostics = () => ({
   schema: 'vi3-game-diagnostics-v2', hostObserved: gameEvents.some(row => row.stage === 'host_ready' || row.stage === 'host_rpc'), networkObserved: gameEvents.some(row => row.stage === 'network_status'), scope: 'game_network_bridge_only',
   retention: 'local_device_24h_bounded', capacity: 600, findings: analyzeGameEvents(), dropped: gameDropped,
   errors: gameEvents.filter(row => ['error','timeout'].includes(row.outcome)).length,
+  battles: getBattleJournal(),
   events: gameEvents.map(row => ({ ...row }))
 });
 
