@@ -4,7 +4,7 @@
 Публикация функции выполняется вручную. Переменные окружения и секреты в этот контекст не входят.
 
 СТРУКТУРА CLOUD FUNCTION vi3-signaling:
-[/] backup-coordinator.js, index.js, package.json, private-invites.js, room-lifecycle.js
+[/] backup-coordinator.js, index.js, package.json, private-invites.js, room-lifecycle.js, ydb-cost-meter.js
 
 //=================================================
 // FILE: /backup-coordinator.js
@@ -387,6 +387,7 @@ const crypto = require('crypto');
 const roomLifecycle = require('./room-lifecycle.js');
 const { AsyncLocalStorage } = require('async_hooks');
 const ydbMod = require('ydb-sdk');
+const { createCostState, snapshotCost, executeMeasured } = require('./ydb-cost-meter.js');
 const YDB_METADATA_AUTH_MODULE = '@yandex-cloud/nodejs-sdk/dist/token-service/metadata-token-service';
 const ydbMetadataAuthAvailable = (() => {
   try {
@@ -600,6 +601,7 @@ function attachUsage(body) {
     maxQueryDurationMs: context.maxQueryDurationMs || 0,
     failureSource: context.failureSource || '',
     queryCount: context.queryCount,
+    ...snapshotCost(context.ydbCost),
     casAttempts: context.casAttempts,
     casConflicts: context.casConflicts,
     internalWebPushCalls: context.internalWebPushCalls,
@@ -836,7 +838,11 @@ async function query(sql, params = {}) {
   const driver = await getYdb();
   const started = now();
   try {
-    return await driver.tableClient.withSession(async session => session.executeQuery(sql, params));
+    return await driver.tableClient.withSession(async session => executeMeasured({
+      session, sdk: ydbMod, sql, params,
+      state: usage ? (usage.ydbCost ||= createCostState()) : createCostState(),
+      collectStats: process.env.YDB_COST_QUERY_STATS === '1'
+    }));
   } catch (error) {
     if (usage) usage.failureSource = /RESOURCE_EXHAUSTED|ResourceExhausted/i.test(safe(error?.message)) ? 'ydb_resource_exhausted' : 'ydb_query_error';
     throw error;
@@ -2401,7 +2407,7 @@ async function endWaitingInvite(roomId, reason, actor = '') {
     if (room.privateInviteId && room.invitedPlayerId) await releaseAccountGame(room.invitedPlayerId,roomId);
     if (room.invitedPlayerId) await notifyGameEnded(closed,reason);
     await kvDelete(`gameInviteDue:${roomId}`);
-    return {ok:true,closed:true};
+    return {ok:true,closed:true,dueDeleted:true};
   }
   throw rankedRpsError('room_close_conflict');
 }
@@ -2437,7 +2443,7 @@ async function actionGameInviteSweep(event, body) {
     const due=payload(row);
     if (num(due.expiresAt)>now()) continue;
     const result=await endWaitingInvite(due.roomId,'expired');
-    if(result.closed) { closed++; await kvDelete(row.pk); }
+    if(result.closed) { closed++; if(!result.dueDeleted) await kvDelete(row.pk); }
     else if(result.reason==='invitation_already_accepted') await kvDelete(row.pk);
   }
   return {ok:true,closed};
@@ -8298,6 +8304,12 @@ const handleRequest = async event => {
   if (method === 'OPTIONS') return { statusCode: 200, headers: corsHeaders(event), body: '' };
   const body = parseBody(event);
   const action = safe(body.action || body.mode || event.queryStringParameters?.action || event.queryStringParameters?.mode || 'ping');
+  const usage = currentUsage();
+  if (usage) {
+    usage.action = /^[a-zA-Z0-9_:-]{1,100}$/.test(action) ? action : 'unknown';
+    const trace = safe(headerValue(event, 'x-vi3-correlation'));
+    usage.correlationKey = /^cu_[a-f0-9]{32}$/.test(trace) ? trace : '';
+  }
   try {
     if (action === 'ping') {
       return reply(event, 200, {
@@ -8416,12 +8428,26 @@ const handleRequest = async event => {
 };
 
 exports.handler = event => usageStorage.run({
-  startedAt: now(),
-  queryCount: 0,
-  casAttempts: 0,
-  casConflicts: 0,
-  internalWebPushCalls: 0
-}, () => handleRequest(event));
+  startedAt: now(), queryCount: 0, casAttempts: 0, casConflicts: 0,
+  internalWebPushCalls: 0, ydbCost: createCostState()
+}, async () => {
+  let result;
+  try { result = await handleRequest(event); return result; }
+  finally {
+    // No network or DB work here. Exactly one small cost record per invocation.
+    // Set YDB_COST_LOG=0 to disable; response RU fields remain available.
+    const ctx = currentUsage();
+    if (process.env.YDB_COST_LOG !== '0' && ctx?.queryCount) {
+      try { console.info(JSON.stringify({
+        event: 'ydb_cost', revision: '20261216-ru-1', action: ctx.action,
+        correlationKey: ctx.correlationKey || '',
+        background: ctx.action === 'game_invite_sweep',
+        status: result?.statusCode || 500, queryCount: ctx.queryCount,
+        durationMs: Math.max(0, now() - ctx.startedAt), ...snapshotCost(ctx.ydbCost)
+      })); } catch {} // logging must not change the result
+    }
+  }
+});
 
 //=================================================
 // FILE: /package.json
@@ -8605,4 +8631,90 @@ const started = match => !!(match?.rps?.firstPlayerId || Number(match?.battleSta
 const idleExpired = (value, at) => deadline(value) > 0 && at >= deadline(value);
 const preparationExpired = (match, at) => !started(match) && idleExpired(match, at);
 module.exports = { PREPARATION_MS, deadline, started, idleExpired, preparationExpired };
+
+//=================================================
+// FILE: /ydb-cost-meter.js
+'use strict';
+// No SQL, parameters, tokens, identities or extra database calls are recorded.
+const crypto = require('crypto');
+const finite = value => Number.isFinite(Number(value)) && Number(value) >= 0;
+const amount = value => finite(value) ? Number(value) : 0;
+const normalizedSql = sql => String(sql).replace(/\s+/g, ' ').trim();
+const fingerprint = sql => crypto.createHash('sha256').update(normalizedSql(sql)).digest('hex').slice(0, 16);
+const families = new Set(['gameInviteDue','room','activeGame','privateInvite','pi','piIn','piOut','rateBucket','presence','signal','push','chat','profile','wallet','listenSession']);
+const familyOf = params => {
+  for (const key of ['$pk', '$from', '$key0']) {
+    const typed = params?.[key];
+    const text = typed?.value?.textValue;
+    if (typeof text !== 'string') continue;
+    const prefix = text.split(':', 1)[0];
+    return families.has(prefix) ? prefix : 'other';
+  }
+  return 'other';
+};
+const createCostState = () => ({ attempts: 0, reported: 0, ru: 0, entries: new Map(), overflow: false });
+const snapshotCost = state => {
+  const value = state || createCostState();
+  return {
+    ydbConsumedRu: value.reported ? value.ru : null,
+    ydbRuAttempts: value.attempts,
+    ydbRuReportedAttempts: value.reported,
+    ydbRuComplete: value.attempts === value.reported,
+    ydbQueryOverflow: value.overflow,
+    ydbQueries: [...value.entries.values()].map(row => ({ ...row }))
+  };
+};
+const readRu = metadata => {
+  try {
+    const values = metadata?.get?.('x-ydb-consumed-units') || [];
+    if (!values.length) return null;
+    const text = String(values[values.length - 1]);
+    return text.trim() && finite(text) ? Number(text) : null;
+  } catch { return null; }
+};
+async function executeMeasured({ session, sdk, sql, params, state, collectStats = false }) {
+  const id = fingerprint(sql);
+  let row = state.entries.get(id);
+  if (!row && state.entries.size < 32) {
+    row = { fingerprint: id, family: familyOf(params), attempts: 0, reported: 0, consumedRu: 0, errors: 0, durationMs: 0, rowsRead: 0 };
+    state.entries.set(id, row);
+  }
+  if (!row) state.overflow = true;
+  state.attempts++;
+  if (row) row.attempts++;
+  const settings = new sdk.ExecuteQuerySettings();
+  settings.withOperationParams(new sdk.OperationParams().withReportCostInfo());
+  if (collectStats) settings.withCollectStats(sdk.Ydb.Table.QueryStatsCollection.Mode.STATS_COLLECTION_BASIC);
+  let recorded = false;
+  settings.onResponseMetadata = metadata => {
+    // Diagnostics must never reject business operations, including error replies.
+    try {
+      const ru = readRu(metadata);
+      if (ru === null || recorded) return;
+      recorded = true;
+      state.reported++;
+      state.ru += ru;
+      if (row) { row.reported++; row.consumedRu += ru; }
+    } catch {}
+  };
+  const started = Date.now();
+  try {
+    // Leave AUTO_TX, idempotency, session retries and SQL unchanged.
+    const result = await session.executeQuery(sql, params, undefined, settings);
+    if (collectStats && row) {
+      try {
+        for (const phase of result?.queryStats?.queryPhases || []) {
+          for (const table of phase.tableAccess || []) row.rowsRead += amount(table.reads?.rows);
+        }
+      } catch {} // optional statistics must never change business results
+    }
+    return result;
+  } catch (error) {
+    if (row) row.errors++;
+    throw error;
+  } finally {
+    if (row) row.durationMs += Math.max(0, Date.now() - started);
+  }
+}
+module.exports = { createCostState, snapshotCost, executeMeasured, fingerprint, familyOf, readRu };
 
