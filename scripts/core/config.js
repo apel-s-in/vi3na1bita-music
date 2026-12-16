@@ -1,6 +1,6 @@
 export const APP_CONFIG = {
-  APP_VERSION: '9.6.19',
-  BUILD_DATE: '2026-12-15',
+  APP_VERSION: '9.6.17',
+  BUILD_DATE: '2026-12-16',
   PROMOCODE: 'VITRINA2025',
   ICON_ALBUMS_ORDER: [
     { key: 'byt-igrushkoy', title: 'Быть Игрушкой', icon: 'img/icon_album/icon-album-07.png', row: 'albums' },
