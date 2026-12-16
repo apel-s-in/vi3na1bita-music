@@ -9418,7 +9418,7 @@ module.exports = function privateInvites(d) {
       const active=payload(await kvGet(`activeGame:${p}`));if(active.roomId){const activeRoom=await kvGet(`room:${active.roomId}`);if((activeRoom&&payload(activeRoom).status!=='closed')||active.draft?.ranked?.matchId)throw new Error('private_invite_player_busy');}
       await reserve(p,v.id,v.expiresAt);
       try{v=await save(row,{...v,status:'accepted',acceptedAt:now()});}catch(e){const latestRow=await kvGet(key(v.id)),latest=payload(latestRow);if(['accepted','starting','ready'].includes(latest.status))return {ok:true,invite:view(latest,p)};await release(p,v.id);throw e;}
-      await notify(v,v.from,'Друг готов играть. Подтвердите начало игры');return {ok:true,invite:view(v,p)};
+      /* Acceptance/readiness is observed by the existing invite coordinator, not OS push. */return {ok:true,invite:view(v,p)};
     }
     if(op==='start'){
       if(p!==v.from)throw new Error('private_invite_wrong_role');if(v.status==='ready')return {ok:true,invite:view(v,p)};
@@ -9433,7 +9433,7 @@ module.exports = function privateInvites(d) {
         if(!await kvCompareAndPut({row:rr,type:'room',owner:v.from,expiresAt:deadline,data:{...room,invitedPlayerId:v.to,privateInviteId:v.id,inviteExpiresAt:deadline}}))throw new Error('private_invite_conflict');
         const latest=await read(v.id,p);v=await save(latest.row,{...latest.v,status:'ready',roomId:created.roomId,roomSecret:created.roomSecret,hostPeerId:created.hostPeerId,guestPeerId:created.guestPeerId,connectUntil:deadline});
       }catch(e){/* Keep deterministic room reservation for retry after 30 seconds; never allocate a second room on uncertain failure. */ throw e;}
-      await notify(v,v.to,'Игра готова. Подключайтесь');return {ok:true,invite:view(v,p)};
+      /* Acceptance/readiness is observed by the existing invite coordinator, not OS push. */return {ok:true,invite:view(v,p)};
     }
     throw new Error('private_invite_response_invalid');
   }
@@ -20953,7 +20953,7 @@ const startPrivateInvite=async result=>{
 const showPrivateInvitePush=async push=>{
  if(!push?.inviteId)return;
  shownGameInvites.add(push.inviteId);if(shownGameInvites.size>200)shownGameInvites.delete(shownGameInvites.values().next().value);
- try{const result=await _core.getGameInvite(push.inviteId);if(result?.invite)await showPrivateInvite(result.invite);}
+ try{const result=await _core.getGameInvite(push.inviteId);if(result?.invite){if(inviteSeen.get(result.invite.id)===result.invite.revision)return;inviteSeen.set(result.invite.id,result.invite.revision);await showPrivateInvite(result.invite);}}
  catch{W.NotificationSystem?.warning?.('Приглашение уже недоступно. Откройте вкладку «Приглашения» в разделе «Друзья».');}
 };
 let inviteAwaitingResponse=false;
@@ -21429,6 +21429,15 @@ export const mountFriendsBlock = async ({ container } = {}) => {
     const onSwPushClick = async event => {
       const data = event.data || {};
       if (data.type === 'PUSH_NOTIFICATION_RECEIVED') {
+        if (data.kind === 'GAME_INVITE_V2') {
+          if(D.hidden || !_core?.isReady?.())return;
+          let id=String(data.inviteId||'');
+          try {const url=new URL(data.url||W.location.href,W.location.href);if(url.origin===W.location.origin)id=id||url.searchParams.get('gameInvite')||'';}catch{}
+          if(!/^pi_[A-Za-z0-9_-]+$/.test(id))return;
+          event.ports?.[0]?.postMessage({received:true});
+          await showPrivateInvitePush({inviteId:id});
+          return;
+        }
         if (['FRIENDS_CHANGED', 'FRIEND_ADDED', 'FRIEND_REMOVED'].includes(String(data.kind || ''))) {
           _core?.invalidateFriendsSnapshot?.(`webpush:${data.kind}`);
           if (isFriendsRuntimeActive()) _ui?.refresh?.({ force: true });
@@ -31763,6 +31772,8 @@ self.addEventListener('push', e => {
     const message = {
       type: 'PUSH_NOTIFICATION_RECEIVED',
       kind,
+      url,
+      inviteId: kind === 'GAME_INVITE_V2' ? new URL(url, self.registration.scope).searchParams.get('gameInvite') || '' : '',
       fromFriendId: String(data.fromFriendId || ''),
       gameId: String(data.gameId || ''),
       msgId: String(data.msgId || ''),
@@ -31770,7 +31781,19 @@ self.addEventListener('push', e => {
       createdAt: Number(data.createdAt || Date.now())
     };
     const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    clientsList.forEach(client => client.postMessage(message));
+    if (kind === 'GAME_INVITE_V2') {
+      const visible = clientsList.filter(client => client.visibilityState === 'visible');
+      const delivered = await Promise.all(visible.map(client => new Promise(resolve => {
+        const channel = new MessageChannel();
+        let settled = false;
+        const finish = ok => {if(settled)return;settled=true;clearTimeout(timer);channel.port1.close();resolve(ok);};
+        const timer = setTimeout(() => finish(false), 800);
+        channel.port1.onmessage = event => finish(event.data?.received === true);
+        try { client.postMessage(message, [channel.port2]); } catch {finish(false);}
+      })));
+      if (delivered.some(Boolean)) return;
+      clientsList.filter(client => client.visibilityState !== 'visible').forEach(client => client.postMessage(message));
+    } else clientsList.forEach(client => client.postMessage(message));
     await self.registration.showNotification(title, {
       body,
       icon: './icons/icon-192.png',

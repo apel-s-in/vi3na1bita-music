@@ -8503,7 +8503,7 @@ module.exports = function privateInvites(d) {
       const active=payload(await kvGet(`activeGame:${p}`));if(active.roomId){const activeRoom=await kvGet(`room:${active.roomId}`);if((activeRoom&&payload(activeRoom).status!=='closed')||active.draft?.ranked?.matchId)throw new Error('private_invite_player_busy');}
       await reserve(p,v.id,v.expiresAt);
       try{v=await save(row,{...v,status:'accepted',acceptedAt:now()});}catch(e){const latestRow=await kvGet(key(v.id)),latest=payload(latestRow);if(['accepted','starting','ready'].includes(latest.status))return {ok:true,invite:view(latest,p)};await release(p,v.id);throw e;}
-      await notify(v,v.from,'Друг готов играть. Подтвердите начало игры');return {ok:true,invite:view(v,p)};
+      /* Acceptance/readiness is observed by the existing invite coordinator, not OS push. */return {ok:true,invite:view(v,p)};
     }
     if(op==='start'){
       if(p!==v.from)throw new Error('private_invite_wrong_role');if(v.status==='ready')return {ok:true,invite:view(v,p)};
@@ -8518,7 +8518,7 @@ module.exports = function privateInvites(d) {
         if(!await kvCompareAndPut({row:rr,type:'room',owner:v.from,expiresAt:deadline,data:{...room,invitedPlayerId:v.to,privateInviteId:v.id,inviteExpiresAt:deadline}}))throw new Error('private_invite_conflict');
         const latest=await read(v.id,p);v=await save(latest.row,{...latest.v,status:'ready',roomId:created.roomId,roomSecret:created.roomSecret,hostPeerId:created.hostPeerId,guestPeerId:created.guestPeerId,connectUntil:deadline});
       }catch(e){/* Keep deterministic room reservation for retry after 30 seconds; never allocate a second room on uncertain failure. */ throw e;}
-      await notify(v,v.to,'Игра готова. Подключайтесь');return {ok:true,invite:view(v,p)};
+      /* Acceptance/readiness is observed by the existing invite coordinator, not OS push. */return {ok:true,invite:view(v,p)};
     }
     throw new Error('private_invite_response_invalid');
   }
