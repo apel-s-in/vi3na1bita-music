@@ -292,7 +292,7 @@ const showPrivateInvite=async inv=>{
  if(directInviteLock===inv.id && ['accepted','starting'].includes(inv.status)){inviteUi?.showLoading?.();return true;}
  if(directInviteActive() && directInviteLock!==inv.id)return false;
  const role=inv.role||(_core.identity?.friendId===inv.from?'sender':'recipient');
- if(!inviteUi){const {createInviteCenter}=await import('../../core/invite-center.js?v=direct-invite-cost-2');inviteUi=createInviteCenter({core:_core,onChat:id=>openFriendsChat(id),onAccept:rememberDirectInvite,onAccepted:async inv=>{await continueDirectInvite(inv);if(!directInviteOpened.has(inv.id)){inviteUi?.showLoading?.();clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,250);}},onCancelIntent:inv=>{directInviteIntents.delete(inv.id);directInviteFastUntil.delete(inv.id);if(directInviteLock===inv.id)directInviteLock='';},onStart:async result=>{const inv=result?.invite||result;if(!inv?.id)return;if(directInviteOpened.has(inv.id))return;rememberDirectInvite(inv);await continueDirectInvite(inv);}});}
+ if(!inviteUi){const {createInviteCenter}=await import('../../core/invite-center.js?v=direct-invite-cancel-v1');inviteUi=createInviteCenter({core:_core,onChat:id=>openFriendsChat(id),onAccept:rememberDirectInvite,onAccepted:async inv=>{await continueDirectInvite(inv);if(!directInviteOpened.has(inv.id)){inviteUi?.showLoading?.();clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,250);}},onCancelIntent:inv=>{directInviteIntents.delete(inv.id);directInviteFastUntil.delete(inv.id);if(directInviteLock===inv.id)directInviteLock='';},onStart:async result=>{const inv=result?.invite||result;if(!inv?.id)return;if(directInviteOpened.has(inv.id))return;rememberDirectInvite(inv);await continueDirectInvite(inv);}});}
  inviteUi.show(inv,role);if(['pending','accepted','starting'].includes(inv.status)){inviteAwaitingResponse=true;clearTimeout(invitePollTimer);invitePollTimer=setTimeout(pollPrivateInvites,isDirectInviteBurst()?1500+Math.random()*250:30000+Math.random()*3000);}inviteBroadcast('show',{id:inv.id,role});return true;
 };
 const startPrivateInvite=async result=>{
@@ -322,7 +322,7 @@ const pollPrivateInvites=async()=>{
    inviteAwaitingResponse=hasDirectInviteIntent();
    for(const inv of result.invites||[]) { if(await continueDirectInvite(inv)) break; }
    if(result.revision&&result.revision!==inviteRevision){inviteRevision=result.revision;inviteBroadcast('changed',{revision:inviteRevision});
-    for(const inv of result.invites||[]){if(directInviteOpened.has(inv.id))continue;if(inviteSeen.get(inv.id)===inv.revision)continue;inviteSeen.set(inv.id,inv.revision);if((inv.role==='recipient'&&inv.status==='pending')||(inv.role==='sender'&&inv.status==='accepted')||inv.status==='ready'){await showPrivateInvite(inv);break;}}
+    for(const inv of result.invites||[]){if(directInviteOpened.has(inv.id))continue;if(inviteSeen.get(inv.id)===inv.revision)continue;inviteSeen.set(inv.id,inv.revision);if((inv.role==='recipient'&&inv.status==='pending')||(inv.role==='sender'&&inv.status==='accepted')||(inv.role==='sender'&&['cancelled','declined'].includes(inv.status))||inv.status==='ready'){await showPrivateInvite(inv);break;}}
    }
    traceFriends('invite_poll',{outcome:'ok',durationMs:Date.now()-started,source:'active_tab'});
  }catch(error){invitePollFailures++;traceFriends('invite_poll',{outcome:'error',durationMs:Date.now()-started,source:'active_tab'});}
