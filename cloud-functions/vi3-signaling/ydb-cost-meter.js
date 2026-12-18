@@ -5,7 +5,7 @@ const finite = value => Number.isFinite(Number(value)) && Number(value) >= 0;
 const amount = value => finite(value) ? Number(value) : 0;
 const normalizedSql = sql => String(sql).replace(/\s+/g, ' ').trim();
 const fingerprint = sql => crypto.createHash('sha256').update(normalizedSql(sql)).digest('hex').slice(0, 16);
-const families = new Set(['gameInviteDue','room','activeGame','privateInvite','pi','piIn','piOut','rateBucket','presence','signal','push','chat','profile','wallet','listenSession']);
+const families = new Set(['gameInviteDue','room','activeGame','privateInvite','pi','piIn','piOut','rateBucket','presence','signal','push','chat','profile','wallet','listenSession','chatPref','chatRoom','chatReceipt','chatClient','chatById','piIndex','rankedMatch','rankedEscrow','accountGame','player','profile','cryptoDevice','walletLedger','rateLimit','gameInviteDue']);
 const familyOf = params => {
   for (const key of ['$pk', '$from', '$key0']) {
     const typed = params?.[key];

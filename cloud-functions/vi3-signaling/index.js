@@ -3091,8 +3091,11 @@ async function actionChatSettingsSet(event, body) {
 async function actionChatPoll(event, body) {
   const { playerId, room } = await requireFriendContext(event, body);
   const after = num(body.after, 0);
-  const [pref, roomState] = await Promise.all([getChatPreference(room, playerId), getChatRoomState(room)]);
-  const cutoff = Math.max(pref.clearedBefore, roomState.purgeBefore, now() - pref.retentionDays * 24 * 60 * 60 * 1000);
+  // One YDB batch read replaces separate preference and room-state reads.
+  const [prefRow, roomRow] = await kvGetBatch([`chatPref:${room}:${playerId}`, `chatRoom:${room}`]).then(rows => [rows.get(`chatPref:${room}:${playerId}`) || null, rows.get(`chatRoom:${room}`) || null]);
+  const prefData = payload(prefRow), roomData = payload(roomRow);
+  const retentionDays = normalizeRetentionDays(prefData.retentionDays);
+  const cutoff = Math.max(num(prefData.clearedBefore), num(roomData.purgeBefore), now() - retentionDays * 24 * 60 * 60 * 1000);
   const [rows, receipts] = await Promise.all([kvPrefix(`chat:${room}:`, 300), getChatReceiptMap(room)]);
   const items = rows
     .map(payload)
