@@ -1842,7 +1842,7 @@ import { requestSocialAction, getSocialServerBackoffState, getSocialSession, inv
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.30';
+const FRIENDS_BUILD = '9.6.29';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-session27`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-session27`;
 let _socialSessionRetryAt = 0;
@@ -2181,7 +2181,6 @@ const handlePushes = async items => {
     if (isStaleSessionPush(push)) continue;
     if (push.kind === 'GAME_INVITE_V2') { await showPrivateInvitePush(push); continue; }
     if (push.kind === 'CHAT_MESSAGE') {
-      W.dispatchEvent(new CustomEvent('friends:chat-incoming', { detail: push }));
       const gameChat = W.__warHeartsPrivateChat;
       if (gameChat?.friendId === push.fromFriendId && gameChat.pushIncomingChat?.(push)) {
         await _core.markChatRead?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
@@ -2656,20 +2655,15 @@ export const mountFriendsBlock = async ({ container } = {}) => {
           let id=String(data.inviteId||'');
           try {const url=new URL(data.url||W.location.href,W.location.href);if(url.origin===W.location.origin)id=id||url.searchParams.get('gameInvite')||'';}catch{}
           if(!/^pi_[A-Za-z0-9_-]+$/.test(id))return;
+          event.ports?.[0]?.postMessage({received:true});
           await showPrivateInvitePush({inviteId:id});
-          event.ports?.[0]?.postMessage({ received: true });
-          if (data.pushId) await _core.ackPushes([data.pushId]).catch(() => null);
           return;
         }
         if (['FRIENDS_CHANGED', 'FRIEND_ADDED', 'FRIEND_REMOVED'].includes(String(data.kind || ''))) {
           _core?.invalidateFriendsSnapshot?.(`webpush:${data.kind}`);
           if (isFriendsRuntimeActive()) _ui?.refresh?.({ force: true });
         }
-        if (_core?.isReady?.()) {
-          await handlePushes([data]);
-          event.ports?.[0]?.postMessage({ received: true });
-          if (data.pushId) await _core.ackPushes([data.pushId]).catch(() => null);
-        }
+        if (isFriendsRuntimeActive()) recoverPendingPushes().catch(() => null);
         return;
       }
       if (data.type !== 'PUSH_NOTIFICATION_CLICK') return;
@@ -2729,7 +2723,7 @@ import { recordGameDiagnostic } from '../../core/cloud-usage-meter.js';
 import { requestSocialAction } from '../../core/social-session.js';
 import { getConfirmedListeningStats } from '../../analytics/confirmed-listening-stats.js';
 import { getLoyaltyState } from '../../analytics/loyalty-state.js';
-import { getEmbeddedFriendsRpcMethod } from 'https://vi3na1bita.website.yandexcloud.net/Friends/embedded-rpc-contract.js?v=9.6.30';
+import { getEmbeddedFriendsRpcMethod } from 'https://vi3na1bita.website.yandexcloud.net/Friends/embedded-rpc-contract.js?v=9.6.29';
 const W = window;
 const safe = v => String(v == null ? '' : v).trim();
 const n = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -3054,12 +3048,6 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       activeSignalingRequests.delete(requestId);
     }
   };
-  const onFriendsChatIncoming = event => {
-    if (!alive || !iframe?.contentWindow) return;
-    const detail = event?.detail;
-    if (!detail || typeof detail !== 'object') return;
-    send('GC_FRIENDS_CHAT_PUSH', detail);
-  };
   const onMessage = e => {
     if (!alive || e.source !== iframe?.contentWindow) return;
     const d = e.data || {};
@@ -3070,10 +3058,6 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     }
     if (d.type === 'GC_MATCH_AUDIT') {
       try{requireCapability(d.payload,['war_hearts']);recordBattleAudit(d.payload);}catch{}
-      return;
-    }
-    if (d.type === 'GC_GAME_SETUP_READY') {
-      try { requireCapability(d.payload, ['war_hearts']); onState?.({state:'game_setup_ready'}); } catch {}
       return;
     }
     if (d.type === 'GC_GAME_VISIBLE') {
@@ -3270,7 +3254,6 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
   };
   const onHostUpdate = () => send('GC_HOST_STATE', buildSnapshot({ config }));
   W.addEventListener('message', onMessage);
-  W.addEventListener('friends:chat-incoming', onFriendsChatIncoming);
   GAME_HOST_SYNC_EVENTS.forEach(name => W.addEventListener(name, onHostUpdate));
   iframe.addEventListener(
     'load',
@@ -3290,7 +3273,6 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       activeFriendsRequests.clear();
       activeSignalingRequests.clear();
       W.removeEventListener('message', onMessage);
-      W.removeEventListener('friends:chat-incoming', onFriendsChatIncoming);
       GAME_HOST_SYNC_EVENTS.forEach(name => W.removeEventListener(name, onHostUpdate));
     }
   };
@@ -3466,7 +3448,7 @@ export const renderGameCenterHost = async ({ container } = {}) => {
       iframe,
       config: cfg,
       onState: st => {
-        if (st?.state === 'game_setup_ready') frameWrap.querySelector('.gc-launch-cover')?.remove();
+        if (st?.state === 'game_visible') frameWrap.querySelector('.gc-launch-cover')?.remove();
         if (st?.state === 'closed_by_game') {
           clearGameUrlParams();
           declineBtn?.remove();
@@ -3863,7 +3845,7 @@ if (typeof window !== 'undefined') {
 //=================================================
 // FILE: /service-worker.js
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
-const SW_VERSION = '9.6.30';
+const SW_VERSION = '9.6.29';
 const SW_CACHE_REVISION = 'p2p-recovery-2-private-invites-1';
 const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-1-ru-step5`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 let isAirplaneMode = false;
@@ -4137,25 +4119,21 @@ self.addEventListener('push', e => {
       fromFriendId: String(data.fromFriendId || ''),
       gameId: String(data.gameId || ''),
       msgId: String(data.msgId || ''),
-      pushId: String(data.pushId || ''),
       callId: String(data.callId || ''),
       createdAt: Number(data.createdAt || Date.now())
     };
     const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (kind !== 'PLAYBACK_TRANSFERRED') {
+    if (kind === 'GAME_INVITE_V2') {
       const visible = clientsList.filter(client => client.visibilityState === 'visible');
       const delivered = await Promise.all(visible.map(client => new Promise(resolve => {
         const channel = new MessageChannel();
         let settled = false;
-        const finish = ok => { if (settled) return; settled = true; clearTimeout(timer); channel.port1.close(); resolve(ok); };
+        const finish = ok => {if(settled)return;settled=true;clearTimeout(timer);channel.port1.close();resolve(ok);};
         const timer = setTimeout(() => finish(false), 800);
         channel.port1.onmessage = event => finish(event.data?.received === true);
-        try { client.postMessage(message, [channel.port2]); } catch { finish(false); }
+        try { client.postMessage(message, [channel.port2]); } catch {finish(false);}
       })));
       if (delivered.some(Boolean)) return;
-    }
-    if (kind === 'GAME_INVITE_V2') {
-      const visible = clientsList.filter(client => client.visibilityState === 'visible');
       clientsList.filter(client => client.visibilityState !== 'visible').forEach(client => client.postMessage(message));
     } else clientsList.forEach(client => client.postMessage(message));
     await self.registration.showNotification(title, {
@@ -4169,7 +4147,6 @@ self.addEventListener('push', e => {
         fromFriendId: message.fromFriendId,
         gameId: message.gameId,
         msgId: message.msgId,
-        pushId: message.pushId,
         callId: message.callId
       },
       actions,
