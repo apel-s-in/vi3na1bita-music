@@ -10495,7 +10495,7 @@ import { requestSocialAction, getSocialServerBackoffState, getSocialSession, inv
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.32';
+const FRIENDS_BUILD = '9.6.32-chat-v2';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-session27`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-session27`;
 let _socialSessionRetryAt = 0;
@@ -11038,7 +11038,7 @@ const startPushPolling = () => {
   const loop = async () => {
     _pushTimer = 0;
     if (D.hidden || !_core?.isReady?.()) return;
-    const intervalMs = _webPushReady ? 15000 : Math.min(30000, 12000 + _pushFails * 5000);
+    const intervalMs = _webPushReady ? 60000 : Math.min(60000, 30000 + _pushFails * 10000);
     const remainingMs = Math.max(0, intervalMs - (Date.now() - _lastPushPollAt));
     if (remainingMs > 0) {
       _pushTimer = setTimeout(loop, remainingMs);
@@ -11047,7 +11047,7 @@ const startPushPolling = () => {
     _lastPushPollAt = Date.now();
     await recoverPendingPushes();
     if (D.hidden || !_core?.isReady?.()) return;
-    const nextIntervalMs = _webPushReady ? 15000 : Math.min(30000, 12000 + _pushFails * 5000);
+    const nextIntervalMs = _webPushReady ? 60000 : Math.min(60000, 30000 + _pushFails * 10000);
     _pushTimer = setTimeout(loop, nextIntervalMs);
   };
   loop();
@@ -11257,6 +11257,7 @@ export const mountFriendsBlock = async ({ container } = {}) => {
       return Number(typeof v === 'object' ? v.count : v || 0);
     },
     onUnreadClick: friendId => openFriendsChat(friendId),
+    chatTransportFactory: true,
     onChatOpened: async friendId => {
       await _core.markChatRead?.({ friendId }).catch(() => null);
       clearUnread(friendId, { refresh: false });
