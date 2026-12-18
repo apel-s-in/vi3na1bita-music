@@ -1,5 +1,5 @@
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
-const SW_VERSION = '9.6.30';
+const SW_VERSION = '9.6.29';
 const SW_CACHE_REVISION = 'p2p-recovery-2-private-invites-1';
 const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-1-ru-step5`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 let isAirplaneMode = false;
@@ -273,25 +273,21 @@ self.addEventListener('push', e => {
       fromFriendId: String(data.fromFriendId || ''),
       gameId: String(data.gameId || ''),
       msgId: String(data.msgId || ''),
-      pushId: String(data.pushId || ''),
       callId: String(data.callId || ''),
       createdAt: Number(data.createdAt || Date.now())
     };
     const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (kind !== 'PLAYBACK_TRANSFERRED') {
+    if (kind === 'GAME_INVITE_V2') {
       const visible = clientsList.filter(client => client.visibilityState === 'visible');
       const delivered = await Promise.all(visible.map(client => new Promise(resolve => {
         const channel = new MessageChannel();
         let settled = false;
-        const finish = ok => { if (settled) return; settled = true; clearTimeout(timer); channel.port1.close(); resolve(ok); };
+        const finish = ok => {if(settled)return;settled=true;clearTimeout(timer);channel.port1.close();resolve(ok);};
         const timer = setTimeout(() => finish(false), 800);
         channel.port1.onmessage = event => finish(event.data?.received === true);
-        try { client.postMessage(message, [channel.port2]); } catch { finish(false); }
+        try { client.postMessage(message, [channel.port2]); } catch {finish(false);}
       })));
       if (delivered.some(Boolean)) return;
-    }
-    if (kind === 'GAME_INVITE_V2') {
-      const visible = clientsList.filter(client => client.visibilityState === 'visible');
       clientsList.filter(client => client.visibilityState !== 'visible').forEach(client => client.postMessage(message));
     } else clientsList.forEach(client => client.postMessage(message));
     await self.registration.showNotification(title, {
@@ -305,7 +301,6 @@ self.addEventListener('push', e => {
         fromFriendId: message.fromFriendId,
         gameId: message.gameId,
         msgId: message.msgId,
-        pushId: message.pushId,
         callId: message.callId
       },
       actions,

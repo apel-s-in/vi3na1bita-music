@@ -2684,12 +2684,11 @@ async function actionPushPoll(event, body) {
   }
   const requestedPushId = sanitizeId(body.pushId, 120);
   const rows = await kvPrefix(`push:${playerId}:`, 100);
-  const pushRows = rows.map(row => ({ row, item: payload(row) })).filter(({ item }) => !requestedPushId || item.pushId === requestedPushId);
-  const ackRows = requestedPushId ? new Map() : await kvGetBatch(pushRows.map(({ item }) => sanitizeId(item.pushId, 120)).filter(Boolean).map(pushId => `pushAck:${playerId}:${deviceId}:${pushId}`));
   const t = now();
   const items = [];
-  for (const { row, item } of pushRows) {
+  for (const row of rows) {
     const item = payload(row);
+    if (requestedPushId && item.pushId !== requestedPushId) continue;
     if (item.kind === 'GAME_INVITE' && item.roomId) {
       const room = payload(await kvGet(`room:${item.roomId}`));
       if (room.inviteExpiresAt && now() >= num(room.inviteExpiresAt) && !room.guestPlayerId && room.status !== 'closed') await endWaitingInvite(item.roomId,'expired');
@@ -2705,7 +2704,7 @@ async function actionPushPoll(event, body) {
     }
     const pushId = sanitizeId(item.pushId, 120);
     if (!pushId) continue;
-    const ack = requestedPushId ? null : ackRows.get(`pushAck:${playerId}:${deviceId}:${pushId}`);
+    const ack = requestedPushId ? null : await kvGet(`pushAck:${playerId}:${deviceId}:${pushId}`);
     if (ack) continue;
     items.push(item);
   }

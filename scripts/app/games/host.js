@@ -130,7 +130,7 @@ export const renderGameCenterHost = async ({ container } = {}) => {
       iframe,
       config: cfg,
       onState: st => {
-        if (st?.state === 'game_setup_ready') frameWrap.querySelector('.gc-launch-cover')?.remove();
+        if (st?.state === 'game_visible') frameWrap.querySelector('.gc-launch-cover')?.remove();
         if (st?.state === 'closed_by_game') {
           clearGameUrlParams();
           declineBtn?.remove();
