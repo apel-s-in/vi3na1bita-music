@@ -196,6 +196,20 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     }
   };
   const sendSnapshot = () => send('GC_SNAPSHOT', buildSnapshot({ config }));
+  // Only invalidate the game view. The existing capability-checked RPC returns the snapshot.
+  let watched='',unwatch=null,chatEpoch=0;
+  const bindChat=async id=>{
+    const epoch=++chatEpoch;
+    unwatch?.();unwatch=null;watched=id;
+    if(!id||gameCollapsed||document.hidden||!alive)return;
+    try{
+      const core=await (await import('../friends/friends-block.js')).getFriendsCoreService();
+      if(epoch!==chatEpoch||!alive)return;
+      unwatch=core.watchChat(id,()=>{if(epoch===chatEpoch)send('GC_CHAT_CHANGED');});
+    }catch{if(epoch===chatEpoch)send('GC_CHAT_CHANGED');}
+  };
+  const visibility=()=>void bindChat(watched);
+  document.addEventListener('visibilitychange',visibility);
   const handleFriendsRequest = async payload => {
     const requestId = safe(payload?.requestId);
     const method = safe(payload?.method);
@@ -333,6 +347,10 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     if (!alive || e.source !== iframe?.contentWindow) return;
     const d = e.data || {};
     if (d.kind !== 'vitrina:game' || d.bridgeId !== bridgeId) return;
+    if(d.type==='GC_CHAT_VIEW'){
+      try{requireCapability(d.payload,['war_hearts']);void bindChat(safe(d.payload.friendId).slice(0,96));}catch{}
+      return;
+    }
     if (d.type === 'GC_SCREEN_ACTIVE') {
       try{requireCapability(d.payload,['war_hearts']);screenActive=d.payload?.active===true;gameWake.setActive(screenActive&&!gameCollapsed);}catch{}
       return;
@@ -441,7 +459,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       return;
     }
     if (d.type === 'GC_COLLAPSE_GAME') {
-      gameCollapsed=true;gameWake.setActive(false);
+      gameCollapsed=true;visibility();gameWake.setActive(false);
       publishGameActivity(true, 'collapsed_running', d.payload?.gameId || 'war_hearts');
       const host = document.querySelector('.gc-host.is-mounted');
       if (host) {
@@ -502,11 +520,11 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
           };
           // Re-handshake: если Safari/iOS выгрузил JS-state Башни, она заново получит bridgeId и gameId.
           post('GC_INIT', makeInitPayload({ gameId }));
-          gameCollapsed=false;gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
+          gameCollapsed=false;visibility();gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
           post('GC_SNAPSHOT', buildSnapshot({ config }));
           setTimeout(() => {
             post('GC_INIT', makeInitPayload({ gameId }));
-            gameCollapsed=false;gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
+            gameCollapsed=false;visibility();gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
             post('GC_SNAPSHOT', buildSnapshot({ config }));
           }, 160);
         };
@@ -532,7 +550,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       return;
     }
     if (d.type === 'GC_CLOSE') {
-      screenActive=false;gameWake.setActive(false);
+      void bindChat('');screenActive=false;gameWake.setActive(false);
       publishGameActivity(false, 'closed', d.payload?.gameId || '');
       try {
         W.eventLogger?.log?.('FEATURE_USED', 'global', { feature: 'game_center_close', revision: safe(config.revision || '') });
@@ -569,7 +587,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     destroy() {
       gameWake.destroy();
       publishGameActivity(false, 'destroyed', '');
-      alive = false;
+      alive = false;void bindChat('');document.removeEventListener('visibilitychange',visibility);
       activeFriendsRequests.clear();
       activeSignalingRequests.clear();
       W.removeEventListener('message', onMessage);

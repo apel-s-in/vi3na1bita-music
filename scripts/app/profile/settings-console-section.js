@@ -76,6 +76,17 @@ export const bindConsoleSettingsSection = root => {
         ${getYdbServerCosts().groups.map(g=>`<tr><td>${esc(g.family)} / ${esc(g.action)}</td><td>${g.calls}</td><td>${g.missing===g.calls?'нет данных':Math.ceil(g.ru)}</td><td>${g.missing} / ${g.incomplete}</td><td>${g.missing===g.calls?'неизвестно':rub(g.ru*snapshot.costModel.rates.ydbMillionRu/1e6)}</td><td>${g.closed}</td></tr>`).join('')}
         </tbody></table><p>Две группы логов могут описывать один вызов: server_cost и maintenance_summary не складываются. Браузерные вызовы тоже могут пересекаться с серверными. Для сверки счёта нужен полный серверный интервал и Billing.</p>
       </details>
+      <details class="cloud-console-unknown" open><summary>Синхронизация · cost2 · ${(snapshot.observedWindowMs/60000).toFixed(1)} мин</summary>
+        <p>RU — измеренный расход, не счёт. * — неполные данные. Пустые включают notModified. Метрики пустых ответов доступны только с сервером cost2. p95 — время 95-го процентиля запроса с сетью.</p>
+        <div style="overflow-x:auto"><table><thead><tr><th>Действие</th><th>Вызовы / мин</th><th>RU / мин</th><th>Запросы YDB / вызов</th><th>notModified / пустые</th><th>YDB / пустой</th><th>RU пустых</th><th>p95 мс</th><th>HTTP · ошибки внутри пакета</th><th>HEAD вкл / cost2 / всего</th><th>Режим</th></tr></thead><tbody>
+        ${snapshot.rows.filter(r=>r.operation==='invoke'&&!r.suppressed&&/^(chat_|signal_|push_|game_invite_|game_draft|room_|ranked_)/.test(r.action)).sort((a,b)=>b.ydbConsumedRu-a.ydbConsumedRu).map(r=>{
+          const m=r.sync||{},mins=snapshot.observedWindowMs/60000;
+          const pairs=o=>Object.entries(o||{}).map(([k,v])=>`${esc(k)}: ${v}`).join(' · ');
+          const partial=r.ydbRuMissingQueries||r.serverUsageCalls<r.calls?'*':'';
+          return `<tr><td>${esc(r.action)}</td><td>${mins?(r.calls/mins).toFixed(2):'—'}</td><td>${mins&&r.ydbRuReportedAttempts?(r.ydbConsumedRu/mins).toFixed(1)+partial:'—'}</td><td>${r.serverUsageCalls?(r.queryCount/r.serverUsageCalls).toFixed(2):'—'}</td><td>${m.buildCalls?m.notModified+' / '+m.empty:'—'}</td><td>${m.empty?(m.emptyQueries/m.empty).toFixed(2):'—'}</td><td>${m.empty?m.emptyRu+(m.emptyMissing?'*':''):'—'}</td><td>${m.p95Ms??'—'}</td><td>${pairs(r.statuses)} · ${m.batchErrors||0}</td><td>${m.headsOn||0} / ${m.buildCalls||0} / ${r.calls}</td><td>${pairs(m.modes)}</td></tr>`;
+        }).join('')}
+        </tbody></table></div>
+      </details>
       <details class="cloud-console-unknown"><summary>YDB: действия и дорогие запросы</summary>
         <p>Окно ${new Date(snapshot.observedFromAt).toLocaleString('ru-RU')} — ${new Date(snapshot.observedUntilAt).toLocaleString('ru-RU')}. Сортировка по измеренным RU, не по числу query. Старые события не содержат RU. Отсутствующие измерения не считаются бесплатными.</p>
         <div style="overflow-x:auto"><table><thead><tr><th>Действие</th><th>Вызовы</th><th>RU</th><th>RU/вызов*</th><th>Query без RU</th><th>YDB ₽*</th><th>Quiet / hidden</th></tr></thead><tbody>

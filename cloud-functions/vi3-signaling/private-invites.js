@@ -43,10 +43,11 @@ module.exports = function privateInvites(d) {
     if(v.roomId&&!terminal.has(v.status)){const rr=await kvGet(`room:${v.roomId}`);if(!rr||payload(rr).status==='closed')return {ok:true,invite:view({...v,status:'completed'},p)};}
     return {ok:true,invite:view(v,p)};}
   async function list(event,body){
-    const {playerId:p}=await requirePlayer(event,body),prefix=`piIndex:${p}:`;
+    const {playerId:p,related}=await requirePlayer(event,body,id=>[`inboxHead:${id}`]),prefix=`piIndex:${p}:`;
+    let rev='';
     if(chatHeadEnabled&&!safe(body.cursor)){
-      const head=payload(await kvGet(`inboxHead:${p}`));
-      if(head.rev&&safe(body.revision)===safe(head.rev))return {ok:true,unchanged:true,revision:head.rev,invites:undefined,cursor:'',serverNow:now()};
+      rev=safe(payload(related.get(`inboxHead:${p}`)).rev)||await bumpInboxHead(p);
+      if(body.revision===rev)return {ok:true,notModified:true,unchanged:true,revision:rev,cursor:'',serverNow:now()};
     }
     const cursor=safe(body.cursor);if(cursor&&!cursor.startsWith(prefix))throw new Error('private_invite_cursor_invalid');
     const rows=await kvPrefixOrdered(prefix,50,cursor);
@@ -61,7 +62,7 @@ module.exports = function privateInvites(d) {
       const old=latest.get(v.from);if(!old||Number(v.createdAt)>Number(old.createdAt)||(v.createdAt===old.createdAt&&v.id>old.id))latest.set(v.from,v);
     }
     const invites=[...latest.values()].sort((a,b)=>b.createdAt-a.createdAt).map(v=>view(v,p));
-    const revision=chatHeadEnabled?safe(payload(await kvGet(`inboxHead:${p}`)).rev)||hash(JSON.stringify(invites)):hash(JSON.stringify(invites));
+    const revision=rev||hash(JSON.stringify(invites));
     return {ok:true,unchanged:body.revision===revision,revision,invites:body.revision===revision?undefined:invites,cursor:rows.length===50?rows[rows.length-1].pk:'',serverNow:now()};
   }
   async function cleanupRoom(v){if(!v.roomId)return;const row=await kvGet(`room:${v.roomId}`),room=payload(row);if(!row||room.status==='closed'){await Promise.all([releaseAccountGame(v.from,v.roomId),releaseAccountGame(v.to,v.roomId)]);return;}if(room.rankedMatchId||room.guestPlayerId)throw new Error('private_invite_already_starting');

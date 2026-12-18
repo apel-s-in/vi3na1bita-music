@@ -4,7 +4,7 @@ import { requestSocialAction, getSocialServerBackoffState, getSocialSession, inv
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.34';
+const FRIENDS_BUILD = '9.6.34-cost2';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-rev1`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-rev1`;
 let _socialSessionRetryAt = 0;
@@ -253,7 +253,7 @@ const rememberDirectInvite = inv => {
 };
 const directInviteJobs = new Map();
 const directInviteOpened = new Set();
-let inviteUi=null, inviteCursor='', inviteRevision='', invitePollTimer=0, invitePollBusy=false, invitePollFailures=0;
+let inviteFullAt=0,inviteUi=null, inviteCursor='', inviteRevision='', invitePollTimer=0, invitePollBusy=false, invitePollFailures=0;
 const inviteChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('vi3-private-game-invites-v1'):null;
 const inviteTabId=(crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`).slice(0,80);
 const inviteLeaseKey='vi3:private-invite-coordinator:v1';
@@ -326,11 +326,13 @@ const pollPrivateInvites=async()=>{
  if(directInviteLock && !directInviteOpened.has(directInviteLock) && (directInviteIntents.get(directInviteLock)||0)<Date.now()){directInviteIntents.delete(directInviteLock);directInviteFastUntil.delete(directInviteLock);directInviteLock='';inviteUi?.close();W.NotificationSystem?.warning?.('Время подключения истекло. Приглашение доступно во вкладке «Приглашения».');}
  invitePollBusy=true;const started=Date.now();
  try{
-   const result=await _core.listGameInvites({cursor:'',revision:inviteRevision});invitePollFailures=0;
+   const full=Date.now()-inviteFullAt>=300000;
+   const result=await _core.listGameInvites({cursor:'',revision:full?'':inviteRevision});invitePollFailures=0;
+   if(full)inviteFullAt=Date.now();
    // Other people's pending invitations never enable fast polling.
    inviteAwaitingResponse=hasDirectInviteIntent();
    for(const inv of result.invites||[]) { if(await continueDirectInvite(inv)) break; }
-   if(result.revision&&result.revision!==inviteRevision){inviteRevision=result.revision;inviteBroadcast('changed',{revision:inviteRevision});
+   if(result.revision&&(full||result.revision!==inviteRevision)){inviteRevision=result.revision;inviteBroadcast('changed',{revision:inviteRevision});
     for(const inv of result.invites||[]){if(directInviteOpened.has(inv.id))continue;if(inviteSeen.get(inv.id)===inv.revision)continue;inviteSeen.set(inv.id,inv.revision);if((inv.role==='recipient'&&inv.status==='pending')||(inv.role==='sender'&&inv.status==='accepted')||inv.status==='ready'){await showPrivateInvite(inv);break;}}
    }
    traceFriends('invite_poll',{outcome:'ok',durationMs:Date.now()-started,source:'active_tab'});
@@ -342,9 +344,7 @@ inviteChannel?.addEventListener('message',event=>{const m=event.data;if(!m||m.ta
 const onDirectFriendsChat = event => {
   const envelope = event?.detail;
   if (!envelope || envelope.senderId === _core?.identity?.friendId || envelope.recipientId !== _core?.identity?.friendId) return;
-  const push = { kind: 'CHAT_MESSAGE', cryptoVersion: 2, crypto: envelope.crypto, clientMsgId: envelope.clientMsgId, msgId: envelope.clientMsgId, fromFriendId: envelope.senderId, toFriendId: envelope.recipientId, createdAt: envelope.createdAt };
-  const gameChat = W.__warHeartsPrivateChat;
-  if (gameChat?.friendId === envelope.senderId) gameChat.pushIncomingChat?.(push);
+  if(!D.hidden && _ui?.getActiveChatFriendId?.()===envelope.senderId)_core?.wakeChat(envelope.senderId,900);
 };
 W.addEventListener('friends:chat-direct', onDirectFriendsChat);
 const handlePushes = async items => {
@@ -352,16 +352,7 @@ const handlePushes = async items => {
     if (isStaleSessionPush(push)) continue;
     if (push.kind === 'GAME_INVITE_V2') { await showPrivateInvitePush(push); continue; }
     if (push.kind === 'CHAT_MESSAGE') {
-      const gameChat = W.__warHeartsPrivateChat;
-      if (gameChat?.friendId === push.fromFriendId && gameChat.pushIncomingChat?.(push)) {
-        await _core.markChatRead?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
-        continue;
-      }
-      const activeChatId = _ui?.getActiveChatFriendId?.() || '';
-      if (activeChatId && activeChatId === push.fromFriendId && _ui?.pushIncomingChat?.(push)) {
-        await _core.markChatRead?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
-        continue;
-      }
+      if(!D.hidden && _core?.wakeChat(push.fromFriendId,200))continue;
       let name = 'Друг';
       try {
         const prof = await _core.getProfile(push.fromFriendId);
@@ -719,7 +710,7 @@ export const setFriendsEmbeddedActive = async ({ contextId = '', active = false 
 export const getFriendsCoreService = async () => {
   if (!_core) {
     const { FriendsCore } = await import(FRIENDS_CORE_URL);
-    _core = new FriendsCore();
+    _core ||= new FriendsCore();
   }
   if (!_core.isReady()) {
     await applyIdentity();
@@ -767,9 +758,7 @@ export const mountFriendsBlock = async ({ container } = {}) => {
       return Number(typeof v === 'object' ? v.count : v || 0);
     },
     onUnreadClick: friendId => openFriendsChat(friendId),
-    chatTransportFactory: true,
     onChatOpened: async friendId => {
-      await _core.markChatRead?.({ friendId }).catch(() => null);
       clearUnread(friendId, { refresh: false });
     },
     onVoiceStateChange: publishVoiceActivity
@@ -823,6 +812,10 @@ export const mountFriendsBlock = async ({ container } = {}) => {
     const onSwPushClick = async event => {
       const data = event.data || {};
       if (data.type === 'PUSH_NOTIFICATION_RECEIVED') {
+        if(data.kind==='CHAT_MESSAGE'&&!D.hidden&&D.hasFocus()&&_core?.isReady()&&data.fromFriendId&&_ui?.getActiveChatFriendId?.()===data.fromFriendId&&_ui.pushIncomingChat(data)){
+          event.ports?.[0]?.postMessage({received:true});
+          return;
+        }
         if (data.kind === 'GAME_INVITE_V2') {
           if(D.hidden || !_core?.isReady?.())return;
           let id=String(data.inviteId||'');

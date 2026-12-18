@@ -218,6 +218,9 @@ function attachUsage(body) {
     maxQueryDurationMs: context.maxQueryDurationMs || 0,
     failureSource: context.failureSource || '',
     queryCount: context.queryCount,
+    syncBuild:'cost2', headsEnabled:CFG.chatHeadEnabled,
+    notModified:body.notModified===true,
+    emptyPoll:body.ok===true && [body.items,body.messages,body.invites].some(x=>Array.isArray(x)&&!x.length),
     ...snapshotCost(context.ydbCost),
     casAttempts: context.casAttempts,
     casConflicts: context.casConflicts,
@@ -626,17 +629,6 @@ async function kvCompareAndPut({ row, type = '', owner = '', expiresAt = 0, data
   if (!changed && usage) usage.casConflicts++;
   return changed;
 }
-// Atomic cleanup: an old completion must never delete a newer active session.
-// Match the exact payload that this request committed, not only its primary key.
-async function kvDeleteIfPayload(pk, expectedPayloadJson) {
-  if (!safe(pk) || !safe(expectedPayloadJson)) throw new Error('conditional_delete_payload_required');
-  await query(`
-    DECLARE $pk AS Utf8;
-    DECLARE $expected_payload_json AS Utf8;
-    DELETE FROM ${TABLE}
-    WHERE pk = $pk AND payload_json = $expected_payload_json;
-  `, { $pk: tvUtf8(pk), $expected_payload_json: tvUtf8(expectedPayloadJson) });
-}
 async function kvDelete(pk) {
   await query(
     `
@@ -667,7 +659,7 @@ async function kvDeleteIfPayload(pk, expectedPayloadJson) {
   );
   return rowsOf(result).some(item => safe(item.pk) === safe(pk));
 }
-async function kvPrefix(prefix, limit = 100) {
+async function kvPrefix(prefix, limit = 100, newest = false) {
   const to = `${prefix}\uffff`;
   const at = now();
   const res = await query(
@@ -685,6 +677,7 @@ async function kvPrefix(prefix, limit = 100) {
         expires_at IS NULL OR
         expires_at >= DateTime::FromMilliseconds($at_ms)
       )
+    ${newest ? 'ORDER BY pk DESC' : ''}
     LIMIT $lim;
   `,
     { $from: tvUtf8(prefix), $to: tvUtf8(to), $at_ms: tvUint64(at), $lim: tvUint64(limit) }
@@ -773,15 +766,19 @@ async function requireFriendship(playerId, targetId) {
   if (!(await areFriends(playerId, target))) throw new Error('friendship_required');
   return target;
 }
-async function requireFriendContext(event, body, { friendFields = ['friendId', 'withFriendId'], allowSelf = false } = {}) {
-  const auth = await requirePlayer(event, body);
-  const rawFriendId = friendFields.map(field => body?.[field]).find(value => safe(value));
-  const friendId = sanitizeId(rawFriendId);
+async function requireFriendContext(event, body, { friendFields = ['friendId', 'withFriendId'], poll = false, allowSelf = false } = {}) {
+  const friendId = sanitizeId(friendFields.map(field => body?.[field]).find(value => safe(value)));
+  const auth = await requirePlayer(event, body, player => {
+    const room = chatRoomId(player,friendId);
+    return [`friend:${player}:${friendId}`, ...(poll ? [`chatMsgHead:${room}`,`chatReceiptHead:${room}`,`chatPrefHead:${room}:${player}`,`chatPref:${room}:${player}`,`chatRoom:${room}`] : [])];
+  });
   if (!friendId) throw new Error('friend_required');
   if (friendId === auth.playerId) {
     if (!allowSelf) throw new Error('self_friend_forbidden');
   } else {
-    await requireFriendship(auth.playerId, friendId);
+    const row = auth.related.get(`friend:${auth.playerId}:${friendId}`);
+    const status = payload(row).status;
+    if (!row || (status && status !== 'active')) throw new Error('friendship_required');
   }
   return { ...auth, friendId, room: chatRoomId(auth.playerId, friendId) };
 }
@@ -1835,7 +1832,7 @@ async function actionSocialSessionIssue(event, body) {
     profile: { friendId: identity.friendId, displayName: identity.displayName, avatarUrl: identity.avatarUrl }
   };
 }
-async function requirePlayer(event, body) {
+async function requirePlayer(event, body, extraKeys = null) {
   const token = headerValue(event, 'x-vi3-session');
   if (!token) throw new Error('social_session_required');
   const claims = verifySocialSession(token);
@@ -1843,9 +1840,12 @@ async function requirePlayer(event, body) {
   if (requestedId && requestedId !== claims.sub) {
     throw new Error('player_identity_mismatch');
   }
-  const row = await kvGet(`player:${claims.sub}`);
+  const key = `player:${claims.sub}`;
+  const related = extraKeys ? await kvGetBatch([key, ...extraKeys(claims.sub)]) : null;
+  const row = related ? related.get(key) : await kvGet(key);
   if (!row) throw new Error('player_not_registered');
   return {
+    ...(related ? {related} : {}),
     playerId: claims.sub,
     sessionId: safe(claims.jti),
     deviceId: sanitizeId(claims.did, 120),
@@ -1996,8 +1996,8 @@ async function releaseAccountGame(playerId, roomId) {
   const row = await kvGet(`activeGame:${playerId}`);
   if (row && payload(row).roomId === roomId) await kvDeleteIfPayload(row.pk, row.payload_json);
 }
-async function assertAccountGame(playerId, roomId, instanceId) {
-  const row = await kvGet(`activeGame:${playerId}`);
+async function assertAccountGame(playerId, roomId, instanceId, cached) {
+  const row = cached === undefined ? await kvGet(`activeGame:${playerId}`) : cached;
   if (!row) throw rankedRpsError('account_game_slot_required');
   const active = payload(row);
   if (active.roomId !== roomId || active.instanceId !== safe(instanceId)) throw rankedRpsError('account_game_owned_elsewhere');
@@ -2009,6 +2009,7 @@ async function notifyGameEnded(room, reason) {
     const pk = `push:${toPlayerId}:${String(room.createdAt).padStart(13,'0')}_${pushId}`;
     const data = {pushId,kind:'GAME_INVITE_ENDED',roomId:room.roomId,reason,text,createdAt:now(),expiresAt:now()+86400000};
     await kvPut({pk,type:'push',owner:toPlayerId,expiresAt:data.expiresAt,data});
+    if(CFG.chatHeadEnabled) await bumpInboxHead(toPlayerId);
     await sendSystemWebPush({toPlayerId,title:'Игра не состоится',body:text,url:'./?openFriends=1',tag:`game-${room.roomId}`,kind:data.kind});
   }
 }
@@ -2093,8 +2094,8 @@ async function actionGameResetWaiting(event, body) {
   return {ok:true,cleared:true};
 }
 async function actionGameDraft(event, body) {
-  const {playerId}=await requirePlayer(event,body);
-  const slot=await kvGet(`activeGame:${playerId}`); const active=payload(slot);
+  const {playerId,related}=await requirePlayer(event,body,p=>[`activeGame:${p}`]);
+  const slot=related.get(`activeGame:${playerId}`), active=payload(slot);
   if (!slot) return {ok:true,draft:null};
   if (body.write !== true) {
     if(body.recoveryInfo!==true)return {ok:true,draft:active.draft || null,roomId:active.roomId};
@@ -2124,6 +2125,7 @@ async function actionGameDraft(event, body) {
   const draft=JSON.parse(text);
   if(draft && draft.gameId !== body.gameId) throw new Error('game_draft_game_mismatch');
   if (draft?.transport?.roomId && draft.transport.roomId !== active.roomId) throw rankedRpsError('game_draft_room_mismatch');
+  if (JSON.stringify(active.draft)===text) return {ok:true,unchanged:true};
   if(!await kvCompareAndPut({row:slot,type:'activeGame',owner:playerId,data:{...active,draft}})) throw rankedRpsError('game_draft_conflict');
   return {ok:true};
 }
@@ -2376,17 +2378,16 @@ function normalizeSignalPayload(type, raw) {
   return value;
 }
 async function actionSignalSend(event, body) {
-  const { playerId } = await requirePlayer(event, body);
-  const roomId = sanitizeId(body.roomId);
+  const {playerId,roomId,roomRow,slot}=await readSignalRoom(event,body,true);
   const roomSecret = safe(body.roomSecret || body.secret || body.key || '');
   const fromPeerId = sanitizeId(body.fromPeerId || body.peerId, 140);
   const toPeerId = sanitizeId(body.toPeerId || body.targetPeerId, 140);
   const type = sanitizeId(body.type || body.signalType || body.payload?.type, 40);
   const rawPayload = body.payload?.data !== undefined ? body.payload.data : body.payload;
   const payloadData = normalizeSignalPayload(type, rawPayload);
-  const roomRow = roomId ? await kvGet(`room:${roomId}`) : null;
+
   const room = payload(roomRow);
-  await assertAccountGame(playerId, roomId, body.instanceId);
+  await assertAccountGame(playerId, roomId, body.instanceId, slot);
   if (!roomRow || room.roomSecretHash !== hash(roomSecret)) {
     return { ok: false, reason: 'room_not_found' };
   }
@@ -2416,19 +2417,14 @@ async function actionSignalSend(event, body) {
   await kvPut({ pk: `signal:${roomId}:${toPeerId}:${seq}`, type: 'signal', owner: toPeerId, expiresAt, data: { seq, status: 'pending', deliveredAt: 0, deliveryAttempts: 0, roomId, fromPlayerId: playerId, fromPeerId, toPeerId, type, data: payloadData, createdAt: now(), expiresAt } });
   return { ok: true, seq };
 }
-async function readSignalRoom(event, body) {
-  const token = headerValue(event, 'x-vi3-session');
-  if (!token) throw new Error('social_session_required');
-  const claims = verifySocialSession(token);
-  const requestedId = sanitizeId(body.playerId || body.userId || '');
-  if (requestedId && requestedId !== claims.sub) throw new Error('player_identity_mismatch');
-  const roomId = sanitizeId(body.roomId);
-  const rows = await kvGetBatch([`player:${claims.sub}`, ...(roomId ? [`room:${roomId}`] : [])]);
-  if (!rows.has(`player:${claims.sub}`)) throw new Error('player_not_registered');
-  return { playerId: claims.sub, roomId, roomRow: rows.get(`room:${roomId}`) || null };
+async function readSignalRoom(event,body,withSlot=false){
+  const roomId=sanitizeId(body.roomId);
+  const {playerId,related}=await requirePlayer(event,body,p=>[...(roomId?[`room:${roomId}`]:[]),...(withSlot?[`activeGame:${p}`]:[])]);
+  const row=related.get(`room:${roomId}`);
+  return {playerId,roomId,roomRow:row&&!roomLifecycle.idleExpired(payload(row),now())?row:null,slot:related.get(`activeGame:${playerId}`)||null};
 }
 async function actionSignalPoll(event, body) {
-  const { playerId, roomId, roomRow } = await readSignalRoom(event, body);
+  const { playerId, roomId, roomRow, slot } = await readSignalRoom(event, body, true);
   const roomSecret = safe(body.roomSecret || body.secret || body.key || '');
   const peerId = sanitizeId(body.peerId, 140);
   const room = payload(roomRow);
@@ -2454,7 +2450,7 @@ async function actionSignalPoll(event, body) {
   if (expectedPeerForPlayer(room, playerId) !== peerId) {
     return { ok: false, reason: 'peer_identity_mismatch' };
   }
-  await assertAccountGame(playerId,roomId,body.instanceId);
+  await assertAccountGame(playerId,roomId,body.instanceId,slot);
   const rows = await kvPrefix(`signal:${roomId}:${peerId}:`, 64);
   const messages = rows
     .map(payload)
@@ -2679,7 +2675,7 @@ async function actionPushSend(event, body) {
   return { ok: true, pushId, expiresAt, webPush };
 }
 async function actionPushPoll(event, body) {
-  const { playerId } = await requirePlayer(event, body);
+  const {playerId,related}=await requirePlayer(event,body,p=>[`inboxHead:${p}`]);
   const deviceId = sanitizeId(body.deviceId, 120);
   if (!deviceId) {
     throw new Error('push_device_required');
@@ -2687,19 +2683,23 @@ async function actionPushPoll(event, body) {
   const requestedPushId = sanitizeId(body.pushId, 120);
   let inboxRev='';
   if(CFG.chatHeadEnabled&&!requestedPushId){
-    inboxRev=safe(payload(await kvGet(`inboxHead:${playerId}`)).rev);
+    inboxRev=safe(payload(related.get(`inboxHead:${playerId}`)).rev);
     if(!inboxRev)inboxRev=await bumpInboxHead(playerId);
     if(safe(body.knownRev)===inboxRev)return {ok:true,deviceId,notModified:true,rev:inboxRev,items:[]};
   }
-  const rows = await kvPrefix(`push:${playerId}:`, 100);
+  const rows = await kvPrefix(`push:${playerId}:`, 100,true);
+  const batch=await kvGetBatch(rows.flatMap(row=>{
+    const m=payload(row);
+    return [...(requestedPushId?[]:[`pushAck:${playerId}:${deviceId}:${sanitizeId(m.pushId,120)}`]),...(m.kind==='GAME_INVITE'&&m.roomId?[`room:${m.roomId}`]:[])];
+  }));
   const t = now();
   const items = [];
   for (const row of rows) {
     const item = payload(row);
     if (requestedPushId && item.pushId !== requestedPushId) continue;
-    if (item.kind === 'GAME_INVITE' && item.roomId && !CFG.chatHeadEnabled) {
-      const room = payload(await kvGet(`room:${item.roomId}`));
-      if (room.inviteExpiresAt && now() >= num(room.inviteExpiresAt) && !room.guestPlayerId && room.status !== 'closed') await endWaitingInvite(item.roomId,'expired');
+    if (item.kind === 'GAME_INVITE' && item.roomId) {
+      const room = payload(batch.get(`room:${item.roomId}`));
+      if (!CFG.chatHeadEnabled && room.inviteExpiresAt && now() >= num(room.inviteExpiresAt) && !room.guestPlayerId && room.status !== 'closed') await endWaitingInvite(item.roomId,'expired');
       if (!room.roomId || room.status === 'closed' || room.guestPlayerId || now() >= num(item.expiresAt)) continue;
     }
 
@@ -2712,7 +2712,7 @@ async function actionPushPoll(event, body) {
     }
     const pushId = sanitizeId(item.pushId, 120);
     if (!pushId) continue;
-    const ack = requestedPushId ? null : await kvGet(`pushAck:${playerId}:${deviceId}:${pushId}`);
+    const ack = requestedPushId ? null : batch.get(`pushAck:${playerId}:${deviceId}:${pushId}`);
     if (ack) continue;
     items.push(item);
   }
@@ -3038,25 +3038,6 @@ function publicChatMessage(message, receipt = null) {
   const { deliveredAt: legacyDeliveredAt, readAt: legacyReadAt, ...data } = message || {};
   return { ...data, deliveredAt: Math.max(num(receipt?.deliveredAt), num(legacyDeliveredAt)), readAt: Math.max(num(receipt?.readAt), num(legacyReadAt)) };
 }
-async function getChatReceiptMap(room) {
-  const rows = await kvPrefix(`chatReceipt:${room}:`, 300);
-  return new Map(
-    rows
-      .map(payload)
-      .filter(item => item?.msgId)
-      .map(item => [item.msgId, item])
-  );
-}
-async function putChatReceipt({ room, message, playerId, kind }) {
-  const pk = `chatReceipt:${room}:${message.msgId}`;
-  const old = payload(await kvGet(pk));
-  const at = now();
-  const receipt = { room, msgId: message.msgId, fromFriendId: message.fromFriendId, toFriendId: message.toFriendId, deliveredAt: old.deliveredAt || (kind === 'delivered' || kind === 'read' ? at : 0), readAt: old.readAt || (kind === 'read' ? at : 0), updatedBy: playerId, updatedAt: at };
-  if (receipt.deliveredAt === num(old.deliveredAt) && receipt.readAt === num(old.readAt)) return old;
-  await kvPut({ pk, type: 'chatReceipt', owner: message.toFriendId, expiresAt: num(message.createdAt) + 30 * 24 * 60 * 60 * 1000, data: receipt });
-  if (CFG.chatHeadEnabled) await bumpChatReceiptHead(room);
-  return receipt;
-}
 async function actionChatPeerRegister(event,body){const {playerId,friendId,room}=await requireFriendContext(event,body);const peerId=sanitizeId(body.peerId,140);if(!peerId||!peerId.startsWith(`${playerId}:chat:`))throw new Error('chat_peer_identity_invalid');const pk=`chatPeer:${room}:${playerId}`;await kvPut({pk,type:'chatPeer',owner:playerId,expiresAt:now()+45000,data:{room,playerId,friendId,peerId,updatedAt:now(),expiresAt:now()+45000}});return {ok:true,peerId,expiresAt:now()+45000};}
 async function actionChatPeerSignalSend(event,body){const {playerId,friendId,room}=await requireFriendContext(event,body);const fromPeerId=sanitizeId(body.fromPeerId,140),type=sanitizeId(body.type,20);if(!fromPeerId||!fromPeerId.startsWith(`${playerId}:chat:`)||!['offer','answer','ice'].includes(type))throw new Error('chat_peer_identity_invalid');const sender=payload(await kvGet(`chatPeer:${room}:${playerId}`)),target=payload(await kvGet(`chatPeer:${room}:${friendId}`));if(sender.peerId!==fromPeerId||!target.peerId||target.expiresAt<now())return {ok:false,reason:'chat_peer_unavailable'};const data=normalizeSignalPayload(type,body.data);const seq=`${now().toString().padStart(13,'0')}_${crypto.randomBytes(4).toString('hex')}`;const expiresAt=now()+2*60*1000;await kvPut({pk:`chatPeerSignal:${room}:${target.peerId}:${seq}`,type:'chatPeerSignal',owner:friendId,expiresAt,data:{seq,room,fromFriendId:playerId,toFriendId:friendId,fromPeerId,toPeerId:target.peerId,type,data,createdAt:now(),expiresAt}});return {ok:true,seq};}
 async function actionChatPeerSignalPoll(event,body){const {playerId,room}=await requireFriendContext(event,body);const peerId=sanitizeId(body.peerId,140);if(!peerId||!peerId.startsWith(`${playerId}:chat:`))throw new Error('chat_peer_identity_invalid');const own=payload(await kvGet(`chatPeer:${room}:${playerId}`));if(own.peerId!==peerId||own.expiresAt<now())return {ok:false,reason:'chat_peer_not_registered'};const rows=await kvPrefixOrdered(`chatPeerSignal:${room}:${peerId}:`,40,'');const messages=rows.map(payload).filter(x=>x?.toFriendId===playerId&&x?.toPeerId===peerId&&x.expiresAt>now());return {ok:true,messages};}
@@ -3119,30 +3100,31 @@ async function actionChatSettingsSet(event, body) {
   return { ok: true, settings };
 }
 async function actionChatPoll(event, body) {
-  const { playerId, room } = await requireFriendContext(event, body);
-  const after = num(body.after, 0);
+  const {playerId,room,related:heads} = await requireFriendContext(event,body,{poll:true});
+  const snapshot = body.snapshot === true;
+  const after = snapshot ? 0 : num(body.after,0);
   let headSnapshot=null;
   if (CFG.chatHeadEnabled) {
-    const heads=await kvGetBatch([`chatMsgHead:${room}`,`chatReceiptHead:${room}`,`chatPrefHead:${room}:${playerId}`]);
     headSnapshot={msgRev:safe(payload(heads.get(`chatMsgHead:${room}`)).rev),rcptRev:safe(payload(heads.get(`chatReceiptHead:${room}`)).rev),prefRev:safe(payload(heads.get(`chatPrefHead:${room}:${playerId}`)).rev)};
     if(headSnapshot.msgRev&&headSnapshot.rcptRev&&headSnapshot.prefRev&&body.forceFull!==true&&safe(body.knownMsgRev)===headSnapshot.msgRev&&safe(body.knownRcptRev)===headSnapshot.rcptRev&&safe(body.knownPrefRev)===headSnapshot.prefRev)return {ok:true,notModified:true,...headSnapshot,items:[]};
     if(!headSnapshot.msgRev)headSnapshot.msgRev=await bumpChatMessageHead(room);
     if(!headSnapshot.rcptRev)headSnapshot.rcptRev=await bumpChatReceiptHead(room);
     if(!headSnapshot.prefRev)headSnapshot.prefRev=await bumpChatPreferenceHead(room,playerId);
   }
-  // One YDB batch read replaces separate preference and room-state reads.
-  const [prefRow, roomRow] = await kvGetBatch([`chatPref:${room}:${playerId}`, `chatRoom:${room}`]).then(rows => [rows.get(`chatPref:${room}:${playerId}`) || null, rows.get(`chatRoom:${room}`) || null]);
+  const prefRow=heads.get(`chatPref:${room}:${playerId}`), roomRow=heads.get(`chatRoom:${room}`);
   const prefData = payload(prefRow), roomData = payload(roomRow);
   const retentionDays = normalizeRetentionDays(prefData.retentionDays);
   const cutoff = Math.max(num(prefData.clearedBefore), num(roomData.purgeBefore), now() - retentionDays * 24 * 60 * 60 * 1000);
-  const [rows, receipts] = await Promise.all([kvPrefix(`chat:${room}:`, 300), getChatReceiptMap(room)]);
+  const rows = await kvPrefix(`chat:${room}:`,snapshot ? 80 : 300,true);
+  const receipts = await kvGetBatch(rows.map(row=>`chatReceipt:${room}:${payload(row).msgId}`));
+  const receipt = m => payload(receipts.get(`chatReceipt:${room}:${m.msgId}`));
   const items = rows
     .map(payload)
-    .filter(message => num(message.cryptoVersion) === 2 && num(message.createdAt) >= cutoff && Math.max(num(message.createdAt), num(message.updatedAt), num(receipts.get(message.msgId)?.updatedAt)) > after)
+    .filter(message => num(message.cryptoVersion) === 2 && num(message.createdAt) >= cutoff && Math.max(num(message.createdAt), num(message.updatedAt), num(receipt(message)?.updatedAt)) > after)
     .sort((a, b) => num(a.createdAt) - num(b.createdAt))
     .slice(-80)
-    .map(message => publicChatMessage(message, receipts.get(message.msgId)));
-  if (CFG.chatHeadEnabled) return {ok:true,items,...headSnapshot,notModified:false};
+    .map(message => publicChatMessage(message, receipt(message)));
+  if (snapshot || CFG.chatHeadEnabled) return {ok:true,items,...headSnapshot,notModified:false,retentionDays,cutoff,serverNow:now(),snapshot};
   return { ok: true, items };
 }
 async function actionChatMessageGet(event, body) {
@@ -3171,24 +3153,29 @@ async function actionChatPurgeBoth(event, body) {
 }
 async function actionChatReceipt(event, body, receiptKind) {
   const { playerId, friendId, room } = await requireFriendContext(event, body);
-  const msgIds=[...new Set((Array.isArray(body.msgIds)?body.msgIds:[body.msgId]).map(x=>sanitizeId(x,96)).filter(Boolean))].slice(0,100);
-  const msgId = sanitizeId(body.msgId || '', 96);
-  let messages = [];
-  if (msgIds.length) {
-    const rows=await Promise.all(msgIds.map(id=>findChatRow(room,id)));
-    messages=rows.filter(Boolean).map(payload);
-  } else if (CFG.chatHeadEnabled) {
-    throw new Error('chat_receipt_msg_ids_required');
-  } else if (msgId) {
-    const row = await findChatRow(room, msgId);
-    const message = payload(row);
-    if (row) messages = [message];
-  } else {
-    messages = (await kvPrefix(`chat:${room}:`, 300)).map(payload);
-  }
-  const incoming = messages.filter(message => num(message.cryptoVersion) === 2 && message.fromFriendId === friendId && message.toFriendId === playerId);
-  await Promise.all(incoming.map(message => putChatReceipt({ room, message, playerId, kind: receiptKind })));
-  return { ok: true, updated: incoming.length, at: now() };
+  const ids=[...new Set((Array.isArray(body.msgIds)?body.msgIds:[body.msgId]).map(x=>sanitizeId(x,96)).filter(Boolean))].slice(0,100);
+  if(!ids.length) return {ok:true,updated:0,at:now()};
+  const keys=ids.map(id=>`chatReceipt:${room}:${id}`);
+  const index=await kvGetBatch([...keys,...ids.map(id=>`chatById:${room}:${id}`)]);
+  const pending=ids.map((msgId,i)=>({msgId,pk:keys[i],row:index.get(keys[i]),chatPk:payload(index.get(`chatById:${room}:${msgId}`)).chatPk}))
+    .filter(x=>x.chatPk?.startsWith(`chat:${room}:`) && !payload(x.row)[receiptKind==='read'?'readAt':'deliveredAt']);
+  const messages=await kvGetBatch(pending.map(x=>x.chatPk));
+  let updated=0;
+  const at=now();
+  try {
+    for(const {msgId,pk,row,chatPk} of pending){
+      const m=payload(messages.get(chatPk));
+      if(m.msgId!==msgId || num(m.cryptoVersion)!==2 || m.fromFriendId!==friendId || m.toFriendId!==playerId) continue;
+      const old=payload(row);
+      const data={room,msgId,fromFriendId:friendId,toFriendId:playerId,updatedAt:at,updatedBy:playerId,
+        deliveredAt:old.deliveredAt||at,readAt:old.readAt||(receiptKind==='read'?at:0)};
+      const args={pk,type:'chatReceipt',owner:playerId,expiresAt:num(m.createdAt)+2592000000,data};
+      if(row){if(!await kvCompareAndPut({...args,row})) throw new Error('chat_receipt_conflict');}
+      else await kvInsert(args);
+      updated++;
+    }
+  } finally { if(updated && CFG.chatHeadEnabled) await bumpChatReceiptHead(room); }
+  return {ok:true,updated,at};
 }
 async function actionChatDelivered(event, body) {
   return actionChatReceipt(event, body, 'delivered');

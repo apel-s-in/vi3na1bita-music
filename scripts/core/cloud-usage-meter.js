@@ -234,6 +234,9 @@ window.addEventListener('pagehide', () => {
 }, { once: true });
 
 const normalizeServerUsage = raw => ({
+  syncBuild:raw?.syncBuild==='cost2'?'cost2':'',
+  headsEnabled:typeof raw?.headsEnabled==='boolean'?raw.headsEnabled:null,
+  notModified:raw?.notModified===true, emptyPoll:raw?.emptyPoll===true,
   ydbConsumedRu: raw?.ydbConsumedRu != null && Number.isFinite(Number(raw.ydbConsumedRu)) && Number(raw.ydbConsumedRu) >= 0 ? Number(raw.ydbConsumedRu) : null,
   ydbRuAttempts: Math.floor(number(raw?.ydbRuAttempts)),
   ydbRuReportedAttempts: Math.floor(number(raw?.ydbRuReportedAttempts)),
@@ -336,6 +339,17 @@ const aggregateEvents = events => {
       lastAt: 0
     };
     row.calls++;
+    const stats=row.sync||={modes:{},notModified:0,empty:0,emptyRu:0,emptyQueries:0,emptyMissing:0,buildCalls:0,headsOn:0,batchErrors:0,latency:[]};
+    const u=item.serverUsage||{};
+    if(item.rpcMode)stats.modes[item.rpcMode]=(stats.modes[item.rpcMode]||0)+1;
+    stats.batchErrors+=number(item.batchErrors);
+    if(u.syncBuild==='cost2'){stats.buildCalls++;if(u.headsEnabled)stats.headsOn++;}
+    if(u.notModified)stats.notModified++;
+    if(u.notModified||(['chat_poll','push_poll','signal_poll','game_invite_list_v2'].includes(item.action)&&u.emptyPoll)){
+      stats.empty++;stats.emptyRu+=number(u.ydbConsumedRu);stats.emptyQueries+=number(u.queryCount);
+      if(u.ydbConsumedRu==null||u.ydbRuReportedAttempts<Math.max(u.queryCount,u.ydbRuAttempts))stats.emptyMissing++;
+    }
+    stats.latency.push(number(item.durationMs));
     row.requestBytes += number(item.requestBytes);
     row.responseBytes += number(item.responseBytes);
     row.durationMs += number(item.durationMs);
@@ -379,6 +393,10 @@ const aggregateEvents = events => {
     row.lastAt = Math.max(row.lastAt, item.at);
     map.set(key, row);
   });
+  for(const {sync} of map.values()){
+    const sorted=sync.latency.sort((a,b)=>a-b);
+    sync.p95Ms=Math.round(sorted[Math.ceil(sorted.length*0.95)-1]);delete sync.latency;
+  }
   return [...map.values()].sort((left, right) => right.calls - left.calls || right.lastAt - left.lastAt);
 };
 
@@ -503,6 +521,8 @@ const recordUsageUnsafe = row => {
     cached: row?.cached === true,
     suppressed: row?.suppressed === true,
     suppressionReason: safe(row?.suppressionReason),
+    rpcMode:['draft_read','draft_write','recovery','offer','answer','ice','full','revision','initial'].includes(row?.rpcMode)?row.rpcMode:'',
+    batchErrors:Math.floor(number(row?.batchErrors)),
     serverUsagePresent: !!rawServerUsage && typeof rawServerUsage === 'object',
     serverUsage: normalizeServerUsage(rawServerUsage),
     initiator: safe(row?.initiator || (row?.source === 'resource_timing' ? 'resource_timing' : row?.action ? classifyCloudUsage(row) : 'unknown')).slice(0,80),
@@ -559,6 +579,15 @@ export const recordSuppressedCloudAttempt = ({ action = '', reason = 'client_gua
     exact: true
   });
 
+function rpcMode(action,body){
+  if(!['game_draft','signal_send','chat_poll','push_poll','game_invite_list_v2'].includes(action))return '';
+  try{
+    const data=JSON.parse(body);
+    if(action==='game_draft')return data.write?'draft_write':data.recoveryInfo?'recovery':'draft_read';
+    if(action==='signal_send')return ['offer','answer','ice'].includes(data.type)?data.type:'';
+    return data.forceFull?'full':(data.knownRev||data.knownMsgRev||data.revision)?'revision':'initial';
+  }catch{return '';}
+}
 export const meteredJsonFetch = async (url, { action = '', service = 'cloud_functions', operation = 'invoke', init = {} } = {}) => {
   const startedAt = performance.now();
   const initiator = captureInitiator();
@@ -593,6 +622,8 @@ export const meteredJsonFetch = async (url, { action = '', service = 'cloud_func
       responseBytes: bytes(responseText),
       durationMs: performance.now() - startedAt,
       serverUsage: result?.usage,
+      rpcMode:rpcMode(action,requestBody),
+      batchErrors:action==='chat_send_batch_v2'&&Array.isArray(result?.results)?result.results.filter(x=>x?.ok!==true).length:0,
       errorCode: status >= 400 || result?.ok === false ? safe(result?.errorCode || result?.error || result?.reason || result?.code || `http_${status}`) : '',
       errorFingerprint: await errorFingerprint(status >= 400 || result?.ok === false ? result?.errorCode || result?.error || result?.reason || result?.code || '' : ''),
       retryAfterMs: responseRetryAfterMs(response),
