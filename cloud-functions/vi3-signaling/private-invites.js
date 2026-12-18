@@ -1,7 +1,7 @@
 'use strict';
 // Private invitations. Dependencies are the existing signaling/YDB helpers.
 module.exports = function privateInvites(d) {
-  const {requirePlayer,requireFriendship,kvGet,kvGetBatch,kvPut,kvInsert,kvCompareAndPut,kvDeleteIfPayload,kvPrefixOrdered,payload,now,rid,hash,safe,sanitizeId,enforceRateLimit,sendSystemWebPush,actionRoomCreate,claimAccountGame,releaseAccountGame} = d;
+  const {requirePlayer,requireFriendship,kvGet,kvGetBatch,kvPut,kvInsert,kvCompareAndPut,kvDeleteIfPayload,kvPrefixOrdered,payload,now,rid,hash,safe,sanitizeId,enforceRateLimit,sendSystemWebPush,actionRoomCreate,claimAccountGame,releaseAccountGame,bumpInboxHead,chatHeadEnabled} = d;
   const ttl=24*3600000, terminal=new Set(['cancelled','declined','expired','completed']);
   const key=id=>`pi:${sanitizeId(id,100)}`;
   const idx=(p,id)=>`piIndex:${p}:${id}`;
@@ -16,9 +16,9 @@ module.exports = function privateInvites(d) {
     try{await kvInsert({pk,type:'privateInviteSlot',owner:p,expiresAt,data:{inviteId:id,claimedAt:now()}});}catch(e){row=await kvGet(pk);if(!row||payload(row).inviteId!==id)throw new Error('private_invite_player_busy');}
   }
   async function release(p,id){const row=await kvGet(slot(p));if(row&&payload(row).inviteId===id)await kvDeleteIfPayload(row.pk,row.payload_json);}
-  async function save(row,v){v={...v,revision:(Number(payload(row).revision)||0)+1,updatedAt:now()};if(!await kvCompareAndPut({row,type:'privateInvite',owner:v.from,expiresAt:v.expiresAt,data:v}))throw new Error('private_invite_conflict');return v;}
+  async function save(row,v){v={...v,revision:(Number(payload(row).revision)||0)+1,updatedAt:now()};if(!await kvCompareAndPut({row,type:'privateInvite',owner:v.from,expiresAt:v.expiresAt,data:v}))throw new Error('private_invite_conflict');if(chatHeadEnabled)await Promise.all([bumpInboxHead(v.from),bumpInboxHead(v.to)]);return v;}
   async function notify(v,p,text){return sendSystemWebPush({toPlayerId:p,title:'Игровое приглашение',body:text,url:`./?openFriends=1&gameInvite=${encodeURIComponent(v.id)}`,tag:`private-invite-${v.id}`,kind:'GAME_INVITE_V2',fromFriendId:p===v.to?v.from:v.to,gameId:v.gameId,requireInteraction:true});}
-  async function indexInvite(v){await Promise.all([v.from,v.to].map(owner=>kvPut({pk:idx(owner,v.id),type:'privateInviteIndex',owner,expiresAt:v.createdAt+ttl,data:{id:v.id}})));}
+  async function indexInvite(v){await Promise.all([v.from,v.to].map(owner=>kvPut({pk:idx(owner,v.id),type:'privateInviteIndex',owner,expiresAt:v.createdAt+ttl,data:{id:v.id}})));if(chatHeadEnabled)await Promise.all([bumpInboxHead(v.from),bumpInboxHead(v.to)]);}
   async function create(event,body){const {playerId:p}=await requirePlayer(event,body);const to=await requireFriendship(p,body.toFriendId);
     if(body.gameId!=='war_hearts')throw new Error('private_invite_game_unsupported');
     await enforceRateLimit({scope:'private_invite',actor:p,limit:10,windowMs:60000});
@@ -44,6 +44,10 @@ module.exports = function privateInvites(d) {
     return {ok:true,invite:view(v,p)};}
   async function list(event,body){
     const {playerId:p}=await requirePlayer(event,body),prefix=`piIndex:${p}:`;
+    if(chatHeadEnabled&&!safe(body.cursor)){
+      const head=payload(await kvGet(`inboxHead:${p}`));
+      if(head.rev&&safe(body.revision)===safe(head.rev))return {ok:true,unchanged:true,revision:head.rev,invites:undefined,cursor:'',serverNow:now()};
+    }
     const cursor=safe(body.cursor);if(cursor&&!cursor.startsWith(prefix))throw new Error('private_invite_cursor_invalid');
     const rows=await kvPrefixOrdered(prefix,50,cursor);
     const records=await kvGetBatch(rows.map(r=>key(payload(r).id)));
@@ -57,7 +61,7 @@ module.exports = function privateInvites(d) {
       const old=latest.get(v.from);if(!old||Number(v.createdAt)>Number(old.createdAt)||(v.createdAt===old.createdAt&&v.id>old.id))latest.set(v.from,v);
     }
     const invites=[...latest.values()].sort((a,b)=>b.createdAt-a.createdAt).map(v=>view(v,p));
-    const revision=hash(JSON.stringify(invites));
+    const revision=chatHeadEnabled?safe(payload(await kvGet(`inboxHead:${p}`)).rev)||hash(JSON.stringify(invites)):hash(JSON.stringify(invites));
     return {ok:true,unchanged:body.revision===revision,revision,invites:body.revision===revision?undefined:invites,cursor:rows.length===50?rows[rows.length-1].pk:'',serverNow:now()};
   }
   async function cleanupRoom(v){if(!v.roomId)return;const row=await kvGet(`room:${v.roomId}`),room=payload(row);if(!row||room.status==='closed'){await Promise.all([releaseAccountGame(v.from,v.roomId),releaseAccountGame(v.to,v.roomId)]);return;}if(room.rankedMatchId||room.guestPlayerId)throw new Error('private_invite_already_starting');
