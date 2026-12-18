@@ -329,6 +329,12 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       activeSignalingRequests.delete(requestId);
     }
   };
+  const onFriendsChatIncoming = event => {
+    if (!alive || !iframe?.contentWindow) return;
+    const detail = event?.detail;
+    if (!detail || typeof detail !== 'object') return;
+    send('GC_FRIENDS_CHAT_PUSH', detail);
+  };
   const onMessage = e => {
     if (!alive || e.source !== iframe?.contentWindow) return;
     const d = e.data || {};
@@ -339,6 +345,10 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     }
     if (d.type === 'GC_MATCH_AUDIT') {
       try{requireCapability(d.payload,['war_hearts']);recordBattleAudit(d.payload);}catch{}
+      return;
+    }
+    if (d.type === 'GC_GAME_SETUP_READY') {
+      try { requireCapability(d.payload, ['war_hearts']); onState?.({state:'game_setup_ready'}); } catch {}
       return;
     }
     if (d.type === 'GC_GAME_VISIBLE') {
@@ -535,6 +545,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
   };
   const onHostUpdate = () => send('GC_HOST_STATE', buildSnapshot({ config }));
   W.addEventListener('message', onMessage);
+  W.addEventListener('friends:chat-incoming', onFriendsChatIncoming);
   GAME_HOST_SYNC_EVENTS.forEach(name => W.addEventListener(name, onHostUpdate));
   iframe.addEventListener(
     'load',
@@ -554,6 +565,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       activeFriendsRequests.clear();
       activeSignalingRequests.clear();
       W.removeEventListener('message', onMessage);
+      W.removeEventListener('friends:chat-incoming', onFriendsChatIncoming);
       GAME_HOST_SYNC_EVENTS.forEach(name => W.removeEventListener(name, onHostUpdate));
     }
   };

@@ -343,6 +343,7 @@ const handlePushes = async items => {
     if (isStaleSessionPush(push)) continue;
     if (push.kind === 'GAME_INVITE_V2') { await showPrivateInvitePush(push); continue; }
     if (push.kind === 'CHAT_MESSAGE') {
+      W.dispatchEvent(new CustomEvent('friends:chat-incoming', { detail: push }));
       const gameChat = W.__warHeartsPrivateChat;
       if (gameChat?.friendId === push.fromFriendId && gameChat.pushIncomingChat?.(push)) {
         await _core.markChatRead?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
@@ -817,15 +818,20 @@ export const mountFriendsBlock = async ({ container } = {}) => {
           let id=String(data.inviteId||'');
           try {const url=new URL(data.url||W.location.href,W.location.href);if(url.origin===W.location.origin)id=id||url.searchParams.get('gameInvite')||'';}catch{}
           if(!/^pi_[A-Za-z0-9_-]+$/.test(id))return;
-          event.ports?.[0]?.postMessage({received:true});
           await showPrivateInvitePush({inviteId:id});
+          event.ports?.[0]?.postMessage({ received: true });
+          if (data.pushId) await _core.ackPushes([data.pushId]).catch(() => null);
           return;
         }
         if (['FRIENDS_CHANGED', 'FRIEND_ADDED', 'FRIEND_REMOVED'].includes(String(data.kind || ''))) {
           _core?.invalidateFriendsSnapshot?.(`webpush:${data.kind}`);
           if (isFriendsRuntimeActive()) _ui?.refresh?.({ force: true });
         }
-        if (isFriendsRuntimeActive()) recoverPendingPushes().catch(() => null);
+        if (_core?.isReady?.()) {
+          await handlePushes([data]);
+          event.ports?.[0]?.postMessage({ received: true });
+          if (data.pushId) await _core.ackPushes([data.pushId]).catch(() => null);
+        }
         return;
       }
       if (data.type !== 'PUSH_NOTIFICATION_CLICK') return;

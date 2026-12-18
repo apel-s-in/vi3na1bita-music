@@ -273,21 +273,25 @@ self.addEventListener('push', e => {
       fromFriendId: String(data.fromFriendId || ''),
       gameId: String(data.gameId || ''),
       msgId: String(data.msgId || ''),
+      pushId: String(data.pushId || ''),
       callId: String(data.callId || ''),
       createdAt: Number(data.createdAt || Date.now())
     };
     const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (kind === 'GAME_INVITE_V2') {
+    if (kind !== 'PLAYBACK_TRANSFERRED') {
       const visible = clientsList.filter(client => client.visibilityState === 'visible');
       const delivered = await Promise.all(visible.map(client => new Promise(resolve => {
         const channel = new MessageChannel();
         let settled = false;
-        const finish = ok => {if(settled)return;settled=true;clearTimeout(timer);channel.port1.close();resolve(ok);};
+        const finish = ok => { if (settled) return; settled = true; clearTimeout(timer); channel.port1.close(); resolve(ok); };
         const timer = setTimeout(() => finish(false), 800);
         channel.port1.onmessage = event => finish(event.data?.received === true);
-        try { client.postMessage(message, [channel.port2]); } catch {finish(false);}
+        try { client.postMessage(message, [channel.port2]); } catch { finish(false); }
       })));
       if (delivered.some(Boolean)) return;
+    }
+    if (kind === 'GAME_INVITE_V2') {
+      const visible = clientsList.filter(client => client.visibilityState === 'visible');
       clientsList.filter(client => client.visibilityState !== 'visible').forEach(client => client.postMessage(message));
     } else clientsList.forEach(client => client.postMessage(message));
     await self.registration.showNotification(title, {
@@ -301,6 +305,7 @@ self.addEventListener('push', e => {
         fromFriendId: message.fromFriendId,
         gameId: message.gameId,
         msgId: message.msgId,
+        pushId: message.pushId,
         callId: message.callId
       },
       actions,
