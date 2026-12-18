@@ -5,16 +5,18 @@ const finite = value => Number.isFinite(Number(value)) && Number(value) >= 0;
 const amount = value => finite(value) ? Number(value) : 0;
 const normalizedSql = sql => String(sql).replace(/\s+/g, ' ').trim();
 const fingerprint = sql => crypto.createHash('sha256').update(normalizedSql(sql)).digest('hex').slice(0, 16);
-const families = new Set(['gameInviteDue','room','activeGame','privateInvite','pi','piIn','piOut','rateBucket','presence','signal','push','chat','profile','wallet','listenSession','chatPref','chatRoom','chatReceipt','chatClient','chatById','piIndex','rankedMatch','rankedEscrow','accountGame','player','profile','cryptoDevice','walletLedger','rateLimit','gameInviteDue']);
+const families = new Set(['gameInviteDue','room','activeGame','privateInvite','pi','piIn','piOut','rateBucket','presence','signal','push','chat','profile','wallet','listenSession','chatPref','chatRoom','chatReceipt','chatClient','chatById','piIndex','rankedMatch','rankedEscrow','accountGame','player','cryptoDevice','walletLedger','rateLimit','friend','roomJoinToken','privateInviteIndex','pushAck','rating','gameDraft','friendInvite','voice','voiceReceipt','backup','achievement','featureReward','listeningReceipt','favoriteState','timezonePolicy','playback','profileIndex','session','socialSession']);
 const familyOf = params => {
-  for (const key of ['$pk', '$from', '$key0']) {
-    const typed = params?.[key];
+  const prefixes = [];
+  for (const [key, typed] of Object.entries(params || {})) {
+    if (!/^\$(?:pk|from|to|after|before|key\d+)$/.test(key)) continue;
     const text = typed?.value?.textValue;
     if (typeof text !== 'string') continue;
     const prefix = text.split(':', 1)[0];
-    return families.has(prefix) ? prefix : 'other';
+    if (families.has(prefix)) prefixes.push(prefix);
   }
-  return 'other';
+  const unique = [...new Set(prefixes)];
+  return unique.length === 1 ? unique[0] : unique.length > 1 ? 'mixed' : 'other';
 };
 const createCostState = () => ({ attempts: 0, reported: 0, ru: 0, entries: new Map(), overflow: false });
 const snapshotCost = state => {

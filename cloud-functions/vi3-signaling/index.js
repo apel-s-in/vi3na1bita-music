@@ -8065,7 +8065,7 @@ exports.handler = event => usageStorage.run({
     const ctx = currentUsage();
     if (process.env.YDB_COST_LOG !== '0' && ctx?.queryCount) {
       try { console.info(JSON.stringify({
-        event: 'ydb_cost', revision: '20261216-ru-1', action: ctx.action,
+        event: 'ydb_cost', revision: '20261218-ru-2', action: ctx.action,
         correlationKey: ctx.correlationKey || '',
         background: ctx.action === 'game_invite_sweep',
         status: result?.statusCode || 500, queryCount: ctx.queryCount,
