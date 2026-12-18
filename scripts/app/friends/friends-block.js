@@ -24,6 +24,7 @@ let _lastHeartbeatAt = 0;
 let _lastPushPollAt = 0;
 const FRIENDS_KEY = '__friends__';
 const _embeddedFriendsContexts = new Set();
+
 const isFriendsSectionActive = () => W.AlbumsManager?.getCurrentAlbum?.() === (W.APP_CONFIG?.SPECIAL_FRIENDS_KEY || FRIENDS_KEY);
 const isFriendsRuntimeActive = () => isFriendsSectionActive() || _embeddedFriendsContexts.size > 0;
 const stopFriendsBackgroundTasks = () => {
@@ -338,6 +339,14 @@ const pollPrivateInvites=async()=>{
 };
 const stopPrivateInvitePolling=()=>{clearTimeout(invitePollTimer);invitePollTimer=hasDirectInviteIntent()&&!D.hidden?setTimeout(pollPrivateInvites,isDirectInviteBurst()?1500:5000):0;};
 inviteChannel?.addEventListener('message',event=>{const m=event.data;if(!m||m.tab===inviteTabId)return;if(m.type==='show'){if(inviteUi)inviteUi.close();return;} if(m.type==='changed'&&isFriendsRuntimeActive())_ui?.refresh?.();});
+const onDirectFriendsChat = event => {
+  const envelope = event?.detail;
+  if (!envelope || envelope.senderId === _core?.identity?.friendId || envelope.recipientId !== _core?.identity?.friendId) return;
+  const push = { kind: 'CHAT_MESSAGE', cryptoVersion: 2, crypto: envelope.crypto, clientMsgId: envelope.clientMsgId, msgId: envelope.clientMsgId, fromFriendId: envelope.senderId, toFriendId: envelope.recipientId, createdAt: envelope.createdAt };
+  const gameChat = W.__warHeartsPrivateChat;
+  if (gameChat?.friendId === envelope.senderId) gameChat.pushIncomingChat?.(push);
+};
+W.addEventListener('friends:chat-direct', onDirectFriendsChat);
 const handlePushes = async items => {
   for (const push of items) {
     if (isStaleSessionPush(push)) continue;

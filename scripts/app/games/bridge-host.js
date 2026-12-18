@@ -4,7 +4,7 @@ import { recordGameDiagnostic } from '../../core/cloud-usage-meter.js';
 import { requestSocialAction } from '../../core/social-session.js';
 import { getConfirmedListeningStats } from '../../analytics/confirmed-listening-stats.js';
 import { getLoyaltyState } from '../../analytics/loyalty-state.js';
-import { getEmbeddedFriendsRpcMethod } from 'https://vi3na1bita.website.yandexcloud.net/Friends/embedded-rpc-contract.js?v=9.6.31';
+import { getEmbeddedFriendsRpcMethod } from 'https://vi3na1bita.website.yandexcloud.net/Friends/embedded-rpc-contract.js?v=9.6.31-hybrid-chat-1';
 const W = window;
 const safe = v => String(v == null ? '' : v).trim();
 const n = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -353,6 +353,13 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       handleSignalingRequest(d.payload || {});
       return;
     }
+    if (d.type === 'GC_CHAT_DIRECT') {
+      try {
+        requireCapability(d.payload, ['war_hearts']);
+        W.dispatchEvent(new CustomEvent('friends:chat-direct', { detail: d.payload?.envelope || null }));
+      } catch {}
+      return;
+    }
     if (d.type === 'GC_FRIENDS_REQUEST') {
       handleFriendsRequest(d.payload || {});
       return;
@@ -533,7 +540,19 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       onState?.({ state: 'closed_by_game' });
     }
   };
+  const onDirectChatSend = event => {
+    const envelope = event?.detail;
+    if (!alive || !iframe?.contentWindow || !envelope || envelope.gameId !== 'war_hearts') return;
+    send('GC_CHAT_DIRECT', { envelope, capabilityToken: capabilities.war_hearts });
+  };
+  W.addEventListener('friends:chat-direct-send', onDirectChatSend);
   const onHostUpdate = () => send('GC_HOST_STATE', buildSnapshot({ config }));
+  const onDirectChat = event => {
+    const envelope = event?.detail;
+    if (!alive || !iframe?.contentWindow || !envelope || envelope.recipientId !== safe(buildSnapshot({config}).friend?.friendId)) return;
+    send('GC_CHAT_DIRECT', { envelope, capabilityToken: capabilities.war_hearts });
+  };
+  W.addEventListener('friends:chat-direct', onDirectChat);
   W.addEventListener('message', onMessage);
   GAME_HOST_SYNC_EVENTS.forEach(name => W.addEventListener(name, onHostUpdate));
   iframe.addEventListener(
@@ -554,6 +573,8 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       activeFriendsRequests.clear();
       activeSignalingRequests.clear();
       W.removeEventListener('message', onMessage);
+      W.removeEventListener('friends:chat-direct-send', onDirectChatSend);
+      W.removeEventListener('friends:chat-direct', onDirectChat);
       GAME_HOST_SYNC_EVENTS.forEach(name => W.removeEventListener(name, onHostUpdate));
     }
   };
