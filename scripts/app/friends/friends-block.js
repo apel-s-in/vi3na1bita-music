@@ -4,7 +4,7 @@ import { requestSocialAction, getSocialServerBackoffState, getSocialSession, inv
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.35';
+const FRIENDS_BUILD = '9.6.36';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-rev1`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-rev1`;
 let _socialSessionRetryAt = 0;
@@ -811,6 +811,11 @@ export const mountFriendsBlock = async ({ container } = {}) => {
     });
     const onSwPushClick = async event => {
       const data = event.data || {};
+      if(data.type==='PUSH_NOTIFICATION_DIALOG_QUERY'){
+        const open=!D.hidden&&!!data.fromFriendId&&_ui?.getActiveChatFriendId?.()===data.fromFriendId;
+        event.ports?.[0]?.postMessage({open});
+        return;
+      }
       if (data.type === 'PUSH_NOTIFICATION_RECEIVED') {
         if(data.kind==='CHAT_MESSAGE'&&!D.hidden&&D.hasFocus()&&_core?.isReady()&&data.fromFriendId&&_ui?.getActiveChatFriendId?.()===data.fromFriendId&&_ui.pushIncomingChat(data)){
           event.ports?.[0]?.postMessage({received:true});
