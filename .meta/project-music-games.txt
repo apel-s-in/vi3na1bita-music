@@ -1842,7 +1842,7 @@ import { requestSocialAction, getSocialServerBackoffState, getSocialSession, inv
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.35';
+const FRIENDS_BUILD = '9.6.36';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-rev1`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-rev1`;
 let _socialSessionRetryAt = 0;
@@ -2649,6 +2649,11 @@ export const mountFriendsBlock = async ({ container } = {}) => {
     });
     const onSwPushClick = async event => {
       const data = event.data || {};
+      if(data.type==='PUSH_NOTIFICATION_DIALOG_QUERY'){
+        const open=!D.hidden&&!!data.fromFriendId&&_ui?.getActiveChatFriendId?.()===data.fromFriendId;
+        event.ports?.[0]?.postMessage({open});
+        return;
+      }
       if (data.type === 'PUSH_NOTIFICATION_RECEIVED') {
         if(data.kind==='CHAT_MESSAGE'&&!D.hidden&&D.hasFocus()&&_core?.isReady()&&data.fromFriendId&&_ui?.getActiveChatFriendId?.()===data.fromFriendId&&_ui.pushIncomingChat(data)){
           event.ports?.[0]?.postMessage({received:true});
@@ -3888,8 +3893,8 @@ if (typeof window !== 'undefined') {
 //=================================================
 // FILE: /service-worker.js
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
-const SW_VERSION = '9.6.35';
-const SW_CACHE_REVISION = 'p2p-recovery-2-private-invites-1';
+const SW_VERSION = '9.6.36';
+const SW_CACHE_REVISION = 'p2p-recovery-2-private-invites-1-chat-push-2';
 const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-2-cost2`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 let isAirplaneMode = false;
 
@@ -4172,11 +4177,22 @@ self.addEventListener('push', e => {
         const channel = new MessageChannel();
         let settled = false;
         const finish = ok => {if(settled)return;settled=true;clearTimeout(timer);channel.port1.close();resolve(ok);};
-        const timer = setTimeout(() => finish(false), 800);
+        const timer = setTimeout(() => finish(false), 1500);
         channel.port1.onmessage = event => finish(event.data?.received === true);
         try { client.postMessage(message, [channel.port2]); } catch {finish(false);}
       })));
       if (delivered.some(Boolean)) return;
+      // Do not notify for a dialog already open in any visible app window,
+      // even if that window's UI handler failed to acknowledge in time.
+      const openDialog = await Promise.all(visible.map(client => new Promise(resolve => {
+        const channel = new MessageChannel();
+        let settled = false;
+        const finish = yes => {if(settled)return;settled=true;clearTimeout(timer);channel.port1.close();resolve(yes);};
+        const timer = setTimeout(() => finish(false), 700);
+        channel.port1.onmessage = event => finish(event.data?.open === true);
+        try { client.postMessage({...message,type:'PUSH_NOTIFICATION_DIALOG_QUERY'},[channel.port2]); } catch {finish(false);}
+      })));
+      if (kind === 'CHAT_MESSAGE' && openDialog.some(Boolean)) return;
       clientsList.filter(client => client.visibilityState !== 'visible').forEach(client => client.postMessage(message));
     } else clientsList.forEach(client => client.postMessage(message));
     await self.registration.showNotification(title, {
