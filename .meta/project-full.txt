@@ -10495,9 +10495,9 @@ import { requestSocialAction, getSocialServerBackoffState, getSocialSession, inv
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.33';
-const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-session27`;
-const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-session27`;
+const FRIENDS_BUILD = '9.6.34-head-sync';
+const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-rev1`;
+const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-rev1`;
 let _socialSessionRetryAt = 0;
 let _core = null;
 let _ui = null;
@@ -10826,7 +10826,7 @@ const pollPrivateInvites=async()=>{
    }
    traceFriends('invite_poll',{outcome:'ok',durationMs:Date.now()-started,source:'active_tab'});
  }catch(error){invitePollFailures++;traceFriends('invite_poll',{outcome:'error',durationMs:Date.now()-started,source:'active_tab'});}
- finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&(isFriendsRuntimeActive()||hasDirectInviteIntent()))invitePollTimer=setTimeout(pollPrivateInvites,Math.min(60000,invitePollFailures?15000+invitePollFailures*5000:isDirectInviteBurst()?1500+Math.random()*250:hasDirectInviteIntent()?5000+Math.random()*500:30000+Math.random()*3000));}
+ finally{invitePollBusy=false;clearTimeout(invitePollTimer);if(!D.hidden&&(isFriendsRuntimeActive()||hasDirectInviteIntent()))invitePollTimer=setTimeout(pollPrivateInvites,Math.min(60000,invitePollFailures?30000+invitePollFailures*15000:isDirectInviteBurst()?1500+Math.random()*250:hasDirectInviteIntent()?5000+Math.random()*500:60000));}
 };
 const stopPrivateInvitePolling=()=>{clearTimeout(invitePollTimer);invitePollTimer=hasDirectInviteIntent()&&!D.hidden?setTimeout(pollPrivateInvites,isDirectInviteBurst()?1500:5000):0;};
 inviteChannel?.addEventListener('message',event=>{const m=event.data;if(!m||m.tab===inviteTabId)return;if(m.type==='show'){if(inviteUi)inviteUi.close();return;} if(m.type==='changed'&&isFriendsRuntimeActive())_ui?.refresh?.();});
@@ -11038,7 +11038,8 @@ const startPushPolling = () => {
   const loop = async () => {
     _pushTimer = 0;
     if (D.hidden || !_core?.isReady?.()) return;
-    const intervalMs = _webPushReady ? 60000 : Math.min(60000, 30000 + _pushFails * 10000);
+    if (!isFriendsRuntimeActive()) { _pushTimer=setTimeout(loop,60000); return; }
+    const intervalMs = _webPushReady ? 60000 : Math.min(120000, 60000 + _pushFails * 15000);
     const remainingMs = Math.max(0, intervalMs - (Date.now() - _lastPushPollAt));
     if (remainingMs > 0) {
       _pushTimer = setTimeout(loop, remainingMs);
@@ -11047,7 +11048,7 @@ const startPushPolling = () => {
     _lastPushPollAt = Date.now();
     await recoverPendingPushes();
     if (D.hidden || !_core?.isReady?.()) return;
-    const nextIntervalMs = _webPushReady ? 60000 : Math.min(60000, 30000 + _pushFails * 10000);
+    const nextIntervalMs = _webPushReady ? 60000 : Math.min(120000, 60000 + _pushFails * 15000);
     _pushTimer = setTimeout(loop, nextIntervalMs);
   };
   loop();
