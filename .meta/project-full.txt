@@ -20106,7 +20106,7 @@ const normalizeServerUsage = raw => ({
   ydbRuReportedAttempts: Math.floor(number(raw?.ydbRuReportedAttempts)),
   ydbRuComplete: raw?.ydbRuComplete === true,
   ydbQueryOverflow: raw?.ydbQueryOverflow === true,
-  ydbQueries: (Array.isArray(raw?.ydbQueries) ? raw.ydbQueries : []).slice(0,32).filter(q=>/^[a-f0-9]{16}$/.test(q?.fingerprint || '')).map(q=>({fingerprint:q.fingerprint, family:/^[A-Za-z]{1,32}$/.test(q.family||'')?q.family:'other', attempts:Math.floor(number(q.attempts)), reported:Math.floor(number(q.reported)), consumedRu:number(q.consumedRu), durationMs:number(q.durationMs), errors:Math.floor(number(q.errors)), rowsRead:number(q.rowsRead)})),
+  ydbQueries: (Array.isArray(raw?.ydbQueries) ? raw.ydbQueries : []).slice(0,32).filter(q=>/^[a-f0-9]{16}$/.test(q?.fingerprint || '')).map(q=>({fingerprint:q.fingerprint, family:/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(q.family||'')?q.family:'other', attempts:Math.floor(number(q.attempts)), reported:Math.floor(number(q.reported)), consumedRu:number(q.consumedRu), durationMs:number(q.durationMs), errors:Math.floor(number(q.errors)), rowsRead:number(q.rowsRead)})),
   queryDurationMs: number(raw?.queryDurationMs),
   maxQueryDurationMs: number(raw?.maxQueryDurationMs),
   failureSource: ['ydb_resource_exhausted','ydb_query_error'].includes(raw?.failureSource) ? raw.failureSource : '',

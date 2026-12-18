@@ -4395,8 +4395,11 @@ async function actionChatSettingsSet(event, body) {
 async function actionChatPoll(event, body) {
   const { playerId, room } = await requireFriendContext(event, body);
   const after = num(body.after, 0);
-  const [pref, roomState] = await Promise.all([getChatPreference(room, playerId), getChatRoomState(room)]);
-  const cutoff = Math.max(pref.clearedBefore, roomState.purgeBefore, now() - pref.retentionDays * 24 * 60 * 60 * 1000);
+  // One YDB batch read replaces separate preference and room-state reads.
+  const [prefRow, roomRow] = await kvGetBatch([`chatPref:${room}:${playerId}`, `chatRoom:${room}`]).then(rows => [rows.get(`chatPref:${room}:${playerId}`) || null, rows.get(`chatRoom:${room}`) || null]);
+  const prefData = payload(prefRow), roomData = payload(roomRow);
+  const retentionDays = normalizeRetentionDays(prefData.retentionDays);
+  const cutoff = Math.max(num(prefData.clearedBefore), num(roomData.purgeBefore), now() - retentionDays * 24 * 60 * 60 * 1000);
   const [rows, receipts] = await Promise.all([kvPrefix(`chat:${room}:`, 300), getChatReceiptMap(room)]);
   const items = rows
     .map(payload)
@@ -9568,7 +9571,7 @@ const finite = value => Number.isFinite(Number(value)) && Number(value) >= 0;
 const amount = value => finite(value) ? Number(value) : 0;
 const normalizedSql = sql => String(sql).replace(/\s+/g, ' ').trim();
 const fingerprint = sql => crypto.createHash('sha256').update(normalizedSql(sql)).digest('hex').slice(0, 16);
-const families = new Set(['gameInviteDue','room','activeGame','privateInvite','pi','piIn','piOut','rateBucket','presence','signal','push','chat','profile','wallet','listenSession']);
+const families = new Set(['gameInviteDue','room','activeGame','privateInvite','pi','piIn','piOut','rateBucket','presence','signal','push','chat','profile','wallet','listenSession','chatPref','chatRoom','chatReceipt','chatClient','chatById','piIndex','rankedMatch','rankedEscrow','accountGame','player','profile','cryptoDevice','walletLedger','rateLimit','gameInviteDue']);
 const familyOf = params => {
   for (const key of ['$pk', '$from', '$key0']) {
     const typed = params?.[key];
@@ -28268,7 +28271,7 @@ const normalizeServerUsage = raw => ({
   ydbRuReportedAttempts: Math.floor(number(raw?.ydbRuReportedAttempts)),
   ydbRuComplete: raw?.ydbRuComplete === true,
   ydbQueryOverflow: raw?.ydbQueryOverflow === true,
-  ydbQueries: (Array.isArray(raw?.ydbQueries) ? raw.ydbQueries : []).slice(0,32).filter(q=>/^[a-f0-9]{16}$/.test(q?.fingerprint || '')).map(q=>({fingerprint:q.fingerprint, family:/^[A-Za-z]{1,32}$/.test(q.family||'')?q.family:'other', attempts:Math.floor(number(q.attempts)), reported:Math.floor(number(q.reported)), consumedRu:number(q.consumedRu), durationMs:number(q.durationMs), errors:Math.floor(number(q.errors)), rowsRead:number(q.rowsRead)})),
+  ydbQueries: (Array.isArray(raw?.ydbQueries) ? raw.ydbQueries : []).slice(0,32).filter(q=>/^[a-f0-9]{16}$/.test(q?.fingerprint || '')).map(q=>({fingerprint:q.fingerprint, family:/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(q.family||'')?q.family:'other', attempts:Math.floor(number(q.attempts)), reported:Math.floor(number(q.reported)), consumedRu:number(q.consumedRu), durationMs:number(q.durationMs), errors:Math.floor(number(q.errors)), rowsRead:number(q.rowsRead)})),
   queryDurationMs: number(raw?.queryDurationMs),
   maxQueryDurationMs: number(raw?.maxQueryDurationMs),
   failureSource: ['ydb_resource_exhausted','ydb_query_error'].includes(raw?.failureSource) ? raw.failureSource : '',
