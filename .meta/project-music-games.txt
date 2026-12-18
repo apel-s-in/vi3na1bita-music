@@ -1842,7 +1842,7 @@ import { requestSocialAction, getSocialServerBackoffState, getSocialSession, inv
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.34';
+const FRIENDS_BUILD = '9.6.34-cost2';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-rev1`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-rev1`;
 let _socialSessionRetryAt = 0;
@@ -2091,7 +2091,7 @@ const rememberDirectInvite = inv => {
 };
 const directInviteJobs = new Map();
 const directInviteOpened = new Set();
-let inviteUi=null, inviteCursor='', inviteRevision='', invitePollTimer=0, invitePollBusy=false, invitePollFailures=0;
+let inviteFullAt=0,inviteUi=null, inviteCursor='', inviteRevision='', invitePollTimer=0, invitePollBusy=false, invitePollFailures=0;
 const inviteChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('vi3-private-game-invites-v1'):null;
 const inviteTabId=(crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`).slice(0,80);
 const inviteLeaseKey='vi3:private-invite-coordinator:v1';
@@ -2164,11 +2164,13 @@ const pollPrivateInvites=async()=>{
  if(directInviteLock && !directInviteOpened.has(directInviteLock) && (directInviteIntents.get(directInviteLock)||0)<Date.now()){directInviteIntents.delete(directInviteLock);directInviteFastUntil.delete(directInviteLock);directInviteLock='';inviteUi?.close();W.NotificationSystem?.warning?.('Время подключения истекло. Приглашение доступно во вкладке «Приглашения».');}
  invitePollBusy=true;const started=Date.now();
  try{
-   const result=await _core.listGameInvites({cursor:'',revision:inviteRevision});invitePollFailures=0;
+   const full=Date.now()-inviteFullAt>=300000;
+   const result=await _core.listGameInvites({cursor:'',revision:full?'':inviteRevision});invitePollFailures=0;
+   if(full)inviteFullAt=Date.now();
    // Other people's pending invitations never enable fast polling.
    inviteAwaitingResponse=hasDirectInviteIntent();
    for(const inv of result.invites||[]) { if(await continueDirectInvite(inv)) break; }
-   if(result.revision&&result.revision!==inviteRevision){inviteRevision=result.revision;inviteBroadcast('changed',{revision:inviteRevision});
+   if(result.revision&&(full||result.revision!==inviteRevision)){inviteRevision=result.revision;inviteBroadcast('changed',{revision:inviteRevision});
     for(const inv of result.invites||[]){if(directInviteOpened.has(inv.id))continue;if(inviteSeen.get(inv.id)===inv.revision)continue;inviteSeen.set(inv.id,inv.revision);if((inv.role==='recipient'&&inv.status==='pending')||(inv.role==='sender'&&inv.status==='accepted')||inv.status==='ready'){await showPrivateInvite(inv);break;}}
    }
    traceFriends('invite_poll',{outcome:'ok',durationMs:Date.now()-started,source:'active_tab'});
@@ -2180,9 +2182,7 @@ inviteChannel?.addEventListener('message',event=>{const m=event.data;if(!m||m.ta
 const onDirectFriendsChat = event => {
   const envelope = event?.detail;
   if (!envelope || envelope.senderId === _core?.identity?.friendId || envelope.recipientId !== _core?.identity?.friendId) return;
-  const push = { kind: 'CHAT_MESSAGE', cryptoVersion: 2, crypto: envelope.crypto, clientMsgId: envelope.clientMsgId, msgId: envelope.clientMsgId, fromFriendId: envelope.senderId, toFriendId: envelope.recipientId, createdAt: envelope.createdAt };
-  const gameChat = W.__warHeartsPrivateChat;
-  if (gameChat?.friendId === envelope.senderId) gameChat.pushIncomingChat?.(push);
+  if(!D.hidden && _ui?.getActiveChatFriendId?.()===envelope.senderId)_core?.wakeChat(envelope.senderId,900);
 };
 W.addEventListener('friends:chat-direct', onDirectFriendsChat);
 const handlePushes = async items => {
@@ -2190,16 +2190,7 @@ const handlePushes = async items => {
     if (isStaleSessionPush(push)) continue;
     if (push.kind === 'GAME_INVITE_V2') { await showPrivateInvitePush(push); continue; }
     if (push.kind === 'CHAT_MESSAGE') {
-      const gameChat = W.__warHeartsPrivateChat;
-      if (gameChat?.friendId === push.fromFriendId && gameChat.pushIncomingChat?.(push)) {
-        await _core.markChatRead?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
-        continue;
-      }
-      const activeChatId = _ui?.getActiveChatFriendId?.() || '';
-      if (activeChatId && activeChatId === push.fromFriendId && _ui?.pushIncomingChat?.(push)) {
-        await _core.markChatRead?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
-        continue;
-      }
+      if(!D.hidden && _core?.wakeChat(push.fromFriendId,200))continue;
       let name = 'Друг';
       try {
         const prof = await _core.getProfile(push.fromFriendId);
@@ -2557,7 +2548,7 @@ export const setFriendsEmbeddedActive = async ({ contextId = '', active = false 
 export const getFriendsCoreService = async () => {
   if (!_core) {
     const { FriendsCore } = await import(FRIENDS_CORE_URL);
-    _core = new FriendsCore();
+    _core ||= new FriendsCore();
   }
   if (!_core.isReady()) {
     await applyIdentity();
@@ -2605,9 +2596,7 @@ export const mountFriendsBlock = async ({ container } = {}) => {
       return Number(typeof v === 'object' ? v.count : v || 0);
     },
     onUnreadClick: friendId => openFriendsChat(friendId),
-    chatTransportFactory: true,
     onChatOpened: async friendId => {
-      await _core.markChatRead?.({ friendId }).catch(() => null);
       clearUnread(friendId, { refresh: false });
     },
     onVoiceStateChange: publishVoiceActivity
@@ -2661,6 +2650,10 @@ export const mountFriendsBlock = async ({ container } = {}) => {
     const onSwPushClick = async event => {
       const data = event.data || {};
       if (data.type === 'PUSH_NOTIFICATION_RECEIVED') {
+        if(data.kind==='CHAT_MESSAGE'&&!D.hidden&&D.hasFocus()&&_core?.isReady()&&data.fromFriendId&&_ui?.getActiveChatFriendId?.()===data.fromFriendId&&_ui.pushIncomingChat(data)){
+          event.ports?.[0]?.postMessage({received:true});
+          return;
+        }
         if (data.kind === 'GAME_INVITE_V2') {
           if(D.hidden || !_core?.isReady?.())return;
           let id=String(data.inviteId||'');
@@ -2926,6 +2919,20 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     }
   };
   const sendSnapshot = () => send('GC_SNAPSHOT', buildSnapshot({ config }));
+  // Only invalidate the game view. The existing capability-checked RPC returns the snapshot.
+  let watched='',unwatch=null,chatEpoch=0;
+  const bindChat=async id=>{
+    const epoch=++chatEpoch;
+    unwatch?.();unwatch=null;watched=id;
+    if(!id||gameCollapsed||document.hidden||!alive)return;
+    try{
+      const core=await (await import('../friends/friends-block.js')).getFriendsCoreService();
+      if(epoch!==chatEpoch||!alive)return;
+      unwatch=core.watchChat(id,()=>{if(epoch===chatEpoch)send('GC_CHAT_CHANGED');});
+    }catch{if(epoch===chatEpoch)send('GC_CHAT_CHANGED');}
+  };
+  const visibility=()=>void bindChat(watched);
+  document.addEventListener('visibilitychange',visibility);
   const handleFriendsRequest = async payload => {
     const requestId = safe(payload?.requestId);
     const method = safe(payload?.method);
@@ -3063,6 +3070,10 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     if (!alive || e.source !== iframe?.contentWindow) return;
     const d = e.data || {};
     if (d.kind !== 'vitrina:game' || d.bridgeId !== bridgeId) return;
+    if(d.type==='GC_CHAT_VIEW'){
+      try{requireCapability(d.payload,['war_hearts']);void bindChat(safe(d.payload.friendId).slice(0,96));}catch{}
+      return;
+    }
     if (d.type === 'GC_SCREEN_ACTIVE') {
       try{requireCapability(d.payload,['war_hearts']);screenActive=d.payload?.active===true;gameWake.setActive(screenActive&&!gameCollapsed);}catch{}
       return;
@@ -3171,7 +3182,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       return;
     }
     if (d.type === 'GC_COLLAPSE_GAME') {
-      gameCollapsed=true;gameWake.setActive(false);
+      gameCollapsed=true;visibility();gameWake.setActive(false);
       publishGameActivity(true, 'collapsed_running', d.payload?.gameId || 'war_hearts');
       const host = document.querySelector('.gc-host.is-mounted');
       if (host) {
@@ -3232,11 +3243,11 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
           };
           // Re-handshake: если Safari/iOS выгрузил JS-state Башни, она заново получит bridgeId и gameId.
           post('GC_INIT', makeInitPayload({ gameId }));
-          gameCollapsed=false;gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
+          gameCollapsed=false;visibility();gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
           post('GC_SNAPSHOT', buildSnapshot({ config }));
           setTimeout(() => {
             post('GC_INIT', makeInitPayload({ gameId }));
-            gameCollapsed=false;gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
+            gameCollapsed=false;visibility();gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
             post('GC_SNAPSHOT', buildSnapshot({ config }));
           }, 160);
         };
@@ -3262,7 +3273,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       return;
     }
     if (d.type === 'GC_CLOSE') {
-      screenActive=false;gameWake.setActive(false);
+      void bindChat('');screenActive=false;gameWake.setActive(false);
       publishGameActivity(false, 'closed', d.payload?.gameId || '');
       try {
         W.eventLogger?.log?.('FEATURE_USED', 'global', { feature: 'game_center_close', revision: safe(config.revision || '') });
@@ -3299,7 +3310,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     destroy() {
       gameWake.destroy();
       publishGameActivity(false, 'destroyed', '');
-      alive = false;
+      alive = false;void bindChat('');document.removeEventListener('visibilitychange',visibility);
       activeFriendsRequests.clear();
       activeSignalingRequests.clear();
       W.removeEventListener('message', onMessage);
@@ -3879,7 +3890,7 @@ if (typeof window !== 'undefined') {
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
 const SW_VERSION = '9.6.34';
 const SW_CACHE_REVISION = 'p2p-recovery-2-private-invites-1';
-const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-1-ru-step5`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
+const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-2-cost2`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 let isAirplaneMode = false;
 
 const CORE_ASSETS = ['./scripts/offline/transfer-activity.js','./scripts/offline/download-queue.js','./scripts/offline/p2p-config.js','./scripts/offline/p2p-catalog.js','./scripts/offline/p2p-transfer.js','./scripts/offline/p2p-recovery.js','./scripts/offline/yandex-disk-source.js','./','./index.html','./oauth-callback.html','./manifest.json','./albums.json','./audio/silence.mp3','./data/lyrics-index-v1.json','./data/track-profiles-index.json','./styles/base.css','./styles/ui-core.css','./styles/main.css','./styles/album-carousel.css','./styles/player.css','./styles/showcase.css','./styles/offline.css','./styles/profile.css','./styles/shards.css','./styles/games.css','./img/logo.png','./icons/ui-sprite.svg','./icons/favicon-32.png','./icons/favicon-16.png','./icons/apple-touch-icon.png','./scripts/vendor/howler.min.js','./scripts/core/bootstrap.js','./scripts/core/config.js','./scripts/core/utils.js','./scripts/core/static-media-catalog.js','./scripts/core/static-media.js','./scripts/core/audio-source-policy.js','./scripts/core/app-activity.js','./scripts/core/cloud-usage-meter.js','./scripts/core/favorites-manager.js','./scripts/core/device-identity.js','./scripts/core/device-context.js','./scripts/core/device-profile.js','./scripts/core/device-linking.js','./scripts/core/yandex-auth.js','./scripts/core/social-session.js','./scripts/core/timezone-policy.js','./scripts/core/yandex-backup-v7.js','./src/PlayerCore.js','./src/player-core/media-session.js','./src/player-core/ios-audio-keeper.js'];
@@ -3944,7 +3955,7 @@ const cachedStatic = async (request, mirrored) => {
 self.addEventListener('install', e => e.waitUntil((async () => {
   const cache = await caches.open(CORE_CACHE);
   // 20261210-invite-idle-13: same cache namespace, refresh patched modules and fill only missing shell entries.
-  const gamePatchAssets = new Set(["./scripts/app/games/bridge-host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/friends-diagnostics.js", "./scripts/core/invite-center.js", "./scripts/app/friends/friends-block.js", "./scripts/core/social-session.js"].map(norm)); // 20261216-session-27
+  const gamePatchAssets = new Set(["./scripts/app/profile/settings-console-section.js","./scripts/app/games/bridge-host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/friends-diagnostics.js", "./scripts/core/invite-center.js", "./scripts/app/friends/friends-block.js", "./scripts/core/social-session.js"].map(norm)); // 20261216-session-27
   const assets = [];
   for (const asset of new Set(STATIC_ASSETS)) {
     if (gamePatchAssets.has(norm(asset)) || !(await cache.match(new Request(norm(asset))))) assets.push(asset);
@@ -4155,7 +4166,7 @@ self.addEventListener('push', e => {
       createdAt: Number(data.createdAt || Date.now())
     };
     const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (kind === 'GAME_INVITE_V2') {
+    if (kind === 'GAME_INVITE_V2' || kind === 'CHAT_MESSAGE') {
       const visible = clientsList.filter(client => client.visibilityState === 'visible');
       const delivered = await Promise.all(visible.map(client => new Promise(resolve => {
         const channel = new MessageChannel();

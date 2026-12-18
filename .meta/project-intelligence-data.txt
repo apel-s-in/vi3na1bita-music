@@ -1522,6 +1522,9 @@ function attachUsage(body) {
     maxQueryDurationMs: context.maxQueryDurationMs || 0,
     failureSource: context.failureSource || '',
     queryCount: context.queryCount,
+    syncBuild:'cost2', headsEnabled:CFG.chatHeadEnabled,
+    notModified:body.notModified===true,
+    emptyPoll:body.ok===true && [body.items,body.messages,body.invites].some(x=>Array.isArray(x)&&!x.length),
     ...snapshotCost(context.ydbCost),
     casAttempts: context.casAttempts,
     casConflicts: context.casConflicts,
@@ -1930,17 +1933,6 @@ async function kvCompareAndPut({ row, type = '', owner = '', expiresAt = 0, data
   if (!changed && usage) usage.casConflicts++;
   return changed;
 }
-// Atomic cleanup: an old completion must never delete a newer active session.
-// Match the exact payload that this request committed, not only its primary key.
-async function kvDeleteIfPayload(pk, expectedPayloadJson) {
-  if (!safe(pk) || !safe(expectedPayloadJson)) throw new Error('conditional_delete_payload_required');
-  await query(`
-    DECLARE $pk AS Utf8;
-    DECLARE $expected_payload_json AS Utf8;
-    DELETE FROM ${TABLE}
-    WHERE pk = $pk AND payload_json = $expected_payload_json;
-  `, { $pk: tvUtf8(pk), $expected_payload_json: tvUtf8(expectedPayloadJson) });
-}
 async function kvDelete(pk) {
   await query(
     `
@@ -1971,7 +1963,7 @@ async function kvDeleteIfPayload(pk, expectedPayloadJson) {
   );
   return rowsOf(result).some(item => safe(item.pk) === safe(pk));
 }
-async function kvPrefix(prefix, limit = 100) {
+async function kvPrefix(prefix, limit = 100, newest = false) {
   const to = `${prefix}\uffff`;
   const at = now();
   const res = await query(
@@ -1989,6 +1981,7 @@ async function kvPrefix(prefix, limit = 100) {
         expires_at IS NULL OR
         expires_at >= DateTime::FromMilliseconds($at_ms)
       )
+    ${newest ? 'ORDER BY pk DESC' : ''}
     LIMIT $lim;
   `,
     { $from: tvUtf8(prefix), $to: tvUtf8(to), $at_ms: tvUint64(at), $lim: tvUint64(limit) }
@@ -2077,15 +2070,19 @@ async function requireFriendship(playerId, targetId) {
   if (!(await areFriends(playerId, target))) throw new Error('friendship_required');
   return target;
 }
-async function requireFriendContext(event, body, { friendFields = ['friendId', 'withFriendId'], allowSelf = false } = {}) {
-  const auth = await requirePlayer(event, body);
-  const rawFriendId = friendFields.map(field => body?.[field]).find(value => safe(value));
-  const friendId = sanitizeId(rawFriendId);
+async function requireFriendContext(event, body, { friendFields = ['friendId', 'withFriendId'], poll = false, allowSelf = false } = {}) {
+  const friendId = sanitizeId(friendFields.map(field => body?.[field]).find(value => safe(value)));
+  const auth = await requirePlayer(event, body, player => {
+    const room = chatRoomId(player,friendId);
+    return [`friend:${player}:${friendId}`, ...(poll ? [`chatMsgHead:${room}`,`chatReceiptHead:${room}`,`chatPrefHead:${room}:${player}`,`chatPref:${room}:${player}`,`chatRoom:${room}`] : [])];
+  });
   if (!friendId) throw new Error('friend_required');
   if (friendId === auth.playerId) {
     if (!allowSelf) throw new Error('self_friend_forbidden');
   } else {
-    await requireFriendship(auth.playerId, friendId);
+    const row = auth.related.get(`friend:${auth.playerId}:${friendId}`);
+    const status = payload(row).status;
+    if (!row || (status && status !== 'active')) throw new Error('friendship_required');
   }
   return { ...auth, friendId, room: chatRoomId(auth.playerId, friendId) };
 }
@@ -3139,7 +3136,7 @@ async function actionSocialSessionIssue(event, body) {
     profile: { friendId: identity.friendId, displayName: identity.displayName, avatarUrl: identity.avatarUrl }
   };
 }
-async function requirePlayer(event, body) {
+async function requirePlayer(event, body, extraKeys = null) {
   const token = headerValue(event, 'x-vi3-session');
   if (!token) throw new Error('social_session_required');
   const claims = verifySocialSession(token);
@@ -3147,9 +3144,12 @@ async function requirePlayer(event, body) {
   if (requestedId && requestedId !== claims.sub) {
     throw new Error('player_identity_mismatch');
   }
-  const row = await kvGet(`player:${claims.sub}`);
+  const key = `player:${claims.sub}`;
+  const related = extraKeys ? await kvGetBatch([key, ...extraKeys(claims.sub)]) : null;
+  const row = related ? related.get(key) : await kvGet(key);
   if (!row) throw new Error('player_not_registered');
   return {
+    ...(related ? {related} : {}),
     playerId: claims.sub,
     sessionId: safe(claims.jti),
     deviceId: sanitizeId(claims.did, 120),
@@ -3300,8 +3300,8 @@ async function releaseAccountGame(playerId, roomId) {
   const row = await kvGet(`activeGame:${playerId}`);
   if (row && payload(row).roomId === roomId) await kvDeleteIfPayload(row.pk, row.payload_json);
 }
-async function assertAccountGame(playerId, roomId, instanceId) {
-  const row = await kvGet(`activeGame:${playerId}`);
+async function assertAccountGame(playerId, roomId, instanceId, cached) {
+  const row = cached === undefined ? await kvGet(`activeGame:${playerId}`) : cached;
   if (!row) throw rankedRpsError('account_game_slot_required');
   const active = payload(row);
   if (active.roomId !== roomId || active.instanceId !== safe(instanceId)) throw rankedRpsError('account_game_owned_elsewhere');
@@ -3313,6 +3313,7 @@ async function notifyGameEnded(room, reason) {
     const pk = `push:${toPlayerId}:${String(room.createdAt).padStart(13,'0')}_${pushId}`;
     const data = {pushId,kind:'GAME_INVITE_ENDED',roomId:room.roomId,reason,text,createdAt:now(),expiresAt:now()+86400000};
     await kvPut({pk,type:'push',owner:toPlayerId,expiresAt:data.expiresAt,data});
+    if(CFG.chatHeadEnabled) await bumpInboxHead(toPlayerId);
     await sendSystemWebPush({toPlayerId,title:'Игра не состоится',body:text,url:'./?openFriends=1',tag:`game-${room.roomId}`,kind:data.kind});
   }
 }
@@ -3397,8 +3398,8 @@ async function actionGameResetWaiting(event, body) {
   return {ok:true,cleared:true};
 }
 async function actionGameDraft(event, body) {
-  const {playerId}=await requirePlayer(event,body);
-  const slot=await kvGet(`activeGame:${playerId}`); const active=payload(slot);
+  const {playerId,related}=await requirePlayer(event,body,p=>[`activeGame:${p}`]);
+  const slot=related.get(`activeGame:${playerId}`), active=payload(slot);
   if (!slot) return {ok:true,draft:null};
   if (body.write !== true) {
     if(body.recoveryInfo!==true)return {ok:true,draft:active.draft || null,roomId:active.roomId};
@@ -3428,6 +3429,7 @@ async function actionGameDraft(event, body) {
   const draft=JSON.parse(text);
   if(draft && draft.gameId !== body.gameId) throw new Error('game_draft_game_mismatch');
   if (draft?.transport?.roomId && draft.transport.roomId !== active.roomId) throw rankedRpsError('game_draft_room_mismatch');
+  if (JSON.stringify(active.draft)===text) return {ok:true,unchanged:true};
   if(!await kvCompareAndPut({row:slot,type:'activeGame',owner:playerId,data:{...active,draft}})) throw rankedRpsError('game_draft_conflict');
   return {ok:true};
 }
@@ -3680,17 +3682,16 @@ function normalizeSignalPayload(type, raw) {
   return value;
 }
 async function actionSignalSend(event, body) {
-  const { playerId } = await requirePlayer(event, body);
-  const roomId = sanitizeId(body.roomId);
+  const {playerId,roomId,roomRow,slot}=await readSignalRoom(event,body,true);
   const roomSecret = safe(body.roomSecret || body.secret || body.key || '');
   const fromPeerId = sanitizeId(body.fromPeerId || body.peerId, 140);
   const toPeerId = sanitizeId(body.toPeerId || body.targetPeerId, 140);
   const type = sanitizeId(body.type || body.signalType || body.payload?.type, 40);
   const rawPayload = body.payload?.data !== undefined ? body.payload.data : body.payload;
   const payloadData = normalizeSignalPayload(type, rawPayload);
-  const roomRow = roomId ? await kvGet(`room:${roomId}`) : null;
+
   const room = payload(roomRow);
-  await assertAccountGame(playerId, roomId, body.instanceId);
+  await assertAccountGame(playerId, roomId, body.instanceId, slot);
   if (!roomRow || room.roomSecretHash !== hash(roomSecret)) {
     return { ok: false, reason: 'room_not_found' };
   }
@@ -3720,19 +3721,14 @@ async function actionSignalSend(event, body) {
   await kvPut({ pk: `signal:${roomId}:${toPeerId}:${seq}`, type: 'signal', owner: toPeerId, expiresAt, data: { seq, status: 'pending', deliveredAt: 0, deliveryAttempts: 0, roomId, fromPlayerId: playerId, fromPeerId, toPeerId, type, data: payloadData, createdAt: now(), expiresAt } });
   return { ok: true, seq };
 }
-async function readSignalRoom(event, body) {
-  const token = headerValue(event, 'x-vi3-session');
-  if (!token) throw new Error('social_session_required');
-  const claims = verifySocialSession(token);
-  const requestedId = sanitizeId(body.playerId || body.userId || '');
-  if (requestedId && requestedId !== claims.sub) throw new Error('player_identity_mismatch');
-  const roomId = sanitizeId(body.roomId);
-  const rows = await kvGetBatch([`player:${claims.sub}`, ...(roomId ? [`room:${roomId}`] : [])]);
-  if (!rows.has(`player:${claims.sub}`)) throw new Error('player_not_registered');
-  return { playerId: claims.sub, roomId, roomRow: rows.get(`room:${roomId}`) || null };
+async function readSignalRoom(event,body,withSlot=false){
+  const roomId=sanitizeId(body.roomId);
+  const {playerId,related}=await requirePlayer(event,body,p=>[...(roomId?[`room:${roomId}`]:[]),...(withSlot?[`activeGame:${p}`]:[])]);
+  const row=related.get(`room:${roomId}`);
+  return {playerId,roomId,roomRow:row&&!roomLifecycle.idleExpired(payload(row),now())?row:null,slot:related.get(`activeGame:${playerId}`)||null};
 }
 async function actionSignalPoll(event, body) {
-  const { playerId, roomId, roomRow } = await readSignalRoom(event, body);
+  const { playerId, roomId, roomRow, slot } = await readSignalRoom(event, body, true);
   const roomSecret = safe(body.roomSecret || body.secret || body.key || '');
   const peerId = sanitizeId(body.peerId, 140);
   const room = payload(roomRow);
@@ -3758,7 +3754,7 @@ async function actionSignalPoll(event, body) {
   if (expectedPeerForPlayer(room, playerId) !== peerId) {
     return { ok: false, reason: 'peer_identity_mismatch' };
   }
-  await assertAccountGame(playerId,roomId,body.instanceId);
+  await assertAccountGame(playerId,roomId,body.instanceId,slot);
   const rows = await kvPrefix(`signal:${roomId}:${peerId}:`, 64);
   const messages = rows
     .map(payload)
@@ -3983,7 +3979,7 @@ async function actionPushSend(event, body) {
   return { ok: true, pushId, expiresAt, webPush };
 }
 async function actionPushPoll(event, body) {
-  const { playerId } = await requirePlayer(event, body);
+  const {playerId,related}=await requirePlayer(event,body,p=>[`inboxHead:${p}`]);
   const deviceId = sanitizeId(body.deviceId, 120);
   if (!deviceId) {
     throw new Error('push_device_required');
@@ -3991,19 +3987,23 @@ async function actionPushPoll(event, body) {
   const requestedPushId = sanitizeId(body.pushId, 120);
   let inboxRev='';
   if(CFG.chatHeadEnabled&&!requestedPushId){
-    inboxRev=safe(payload(await kvGet(`inboxHead:${playerId}`)).rev);
+    inboxRev=safe(payload(related.get(`inboxHead:${playerId}`)).rev);
     if(!inboxRev)inboxRev=await bumpInboxHead(playerId);
     if(safe(body.knownRev)===inboxRev)return {ok:true,deviceId,notModified:true,rev:inboxRev,items:[]};
   }
-  const rows = await kvPrefix(`push:${playerId}:`, 100);
+  const rows = await kvPrefix(`push:${playerId}:`, 100,true);
+  const batch=await kvGetBatch(rows.flatMap(row=>{
+    const m=payload(row);
+    return [...(requestedPushId?[]:[`pushAck:${playerId}:${deviceId}:${sanitizeId(m.pushId,120)}`]),...(m.kind==='GAME_INVITE'&&m.roomId?[`room:${m.roomId}`]:[])];
+  }));
   const t = now();
   const items = [];
   for (const row of rows) {
     const item = payload(row);
     if (requestedPushId && item.pushId !== requestedPushId) continue;
-    if (item.kind === 'GAME_INVITE' && item.roomId && !CFG.chatHeadEnabled) {
-      const room = payload(await kvGet(`room:${item.roomId}`));
-      if (room.inviteExpiresAt && now() >= num(room.inviteExpiresAt) && !room.guestPlayerId && room.status !== 'closed') await endWaitingInvite(item.roomId,'expired');
+    if (item.kind === 'GAME_INVITE' && item.roomId) {
+      const room = payload(batch.get(`room:${item.roomId}`));
+      if (!CFG.chatHeadEnabled && room.inviteExpiresAt && now() >= num(room.inviteExpiresAt) && !room.guestPlayerId && room.status !== 'closed') await endWaitingInvite(item.roomId,'expired');
       if (!room.roomId || room.status === 'closed' || room.guestPlayerId || now() >= num(item.expiresAt)) continue;
     }
 
@@ -4016,7 +4016,7 @@ async function actionPushPoll(event, body) {
     }
     const pushId = sanitizeId(item.pushId, 120);
     if (!pushId) continue;
-    const ack = requestedPushId ? null : await kvGet(`pushAck:${playerId}:${deviceId}:${pushId}`);
+    const ack = requestedPushId ? null : batch.get(`pushAck:${playerId}:${deviceId}:${pushId}`);
     if (ack) continue;
     items.push(item);
   }
@@ -4342,25 +4342,6 @@ function publicChatMessage(message, receipt = null) {
   const { deliveredAt: legacyDeliveredAt, readAt: legacyReadAt, ...data } = message || {};
   return { ...data, deliveredAt: Math.max(num(receipt?.deliveredAt), num(legacyDeliveredAt)), readAt: Math.max(num(receipt?.readAt), num(legacyReadAt)) };
 }
-async function getChatReceiptMap(room) {
-  const rows = await kvPrefix(`chatReceipt:${room}:`, 300);
-  return new Map(
-    rows
-      .map(payload)
-      .filter(item => item?.msgId)
-      .map(item => [item.msgId, item])
-  );
-}
-async function putChatReceipt({ room, message, playerId, kind }) {
-  const pk = `chatReceipt:${room}:${message.msgId}`;
-  const old = payload(await kvGet(pk));
-  const at = now();
-  const receipt = { room, msgId: message.msgId, fromFriendId: message.fromFriendId, toFriendId: message.toFriendId, deliveredAt: old.deliveredAt || (kind === 'delivered' || kind === 'read' ? at : 0), readAt: old.readAt || (kind === 'read' ? at : 0), updatedBy: playerId, updatedAt: at };
-  if (receipt.deliveredAt === num(old.deliveredAt) && receipt.readAt === num(old.readAt)) return old;
-  await kvPut({ pk, type: 'chatReceipt', owner: message.toFriendId, expiresAt: num(message.createdAt) + 30 * 24 * 60 * 60 * 1000, data: receipt });
-  if (CFG.chatHeadEnabled) await bumpChatReceiptHead(room);
-  return receipt;
-}
 async function actionChatPeerRegister(event,body){const {playerId,friendId,room}=await requireFriendContext(event,body);const peerId=sanitizeId(body.peerId,140);if(!peerId||!peerId.startsWith(`${playerId}:chat:`))throw new Error('chat_peer_identity_invalid');const pk=`chatPeer:${room}:${playerId}`;await kvPut({pk,type:'chatPeer',owner:playerId,expiresAt:now()+45000,data:{room,playerId,friendId,peerId,updatedAt:now(),expiresAt:now()+45000}});return {ok:true,peerId,expiresAt:now()+45000};}
 async function actionChatPeerSignalSend(event,body){const {playerId,friendId,room}=await requireFriendContext(event,body);const fromPeerId=sanitizeId(body.fromPeerId,140),type=sanitizeId(body.type,20);if(!fromPeerId||!fromPeerId.startsWith(`${playerId}:chat:`)||!['offer','answer','ice'].includes(type))throw new Error('chat_peer_identity_invalid');const sender=payload(await kvGet(`chatPeer:${room}:${playerId}`)),target=payload(await kvGet(`chatPeer:${room}:${friendId}`));if(sender.peerId!==fromPeerId||!target.peerId||target.expiresAt<now())return {ok:false,reason:'chat_peer_unavailable'};const data=normalizeSignalPayload(type,body.data);const seq=`${now().toString().padStart(13,'0')}_${crypto.randomBytes(4).toString('hex')}`;const expiresAt=now()+2*60*1000;await kvPut({pk:`chatPeerSignal:${room}:${target.peerId}:${seq}`,type:'chatPeerSignal',owner:friendId,expiresAt,data:{seq,room,fromFriendId:playerId,toFriendId:friendId,fromPeerId,toPeerId:target.peerId,type,data,createdAt:now(),expiresAt}});return {ok:true,seq};}
 async function actionChatPeerSignalPoll(event,body){const {playerId,room}=await requireFriendContext(event,body);const peerId=sanitizeId(body.peerId,140);if(!peerId||!peerId.startsWith(`${playerId}:chat:`))throw new Error('chat_peer_identity_invalid');const own=payload(await kvGet(`chatPeer:${room}:${playerId}`));if(own.peerId!==peerId||own.expiresAt<now())return {ok:false,reason:'chat_peer_not_registered'};const rows=await kvPrefixOrdered(`chatPeerSignal:${room}:${peerId}:`,40,'');const messages=rows.map(payload).filter(x=>x?.toFriendId===playerId&&x?.toPeerId===peerId&&x.expiresAt>now());return {ok:true,messages};}
@@ -4423,30 +4404,31 @@ async function actionChatSettingsSet(event, body) {
   return { ok: true, settings };
 }
 async function actionChatPoll(event, body) {
-  const { playerId, room } = await requireFriendContext(event, body);
-  const after = num(body.after, 0);
+  const {playerId,room,related:heads} = await requireFriendContext(event,body,{poll:true});
+  const snapshot = body.snapshot === true;
+  const after = snapshot ? 0 : num(body.after,0);
   let headSnapshot=null;
   if (CFG.chatHeadEnabled) {
-    const heads=await kvGetBatch([`chatMsgHead:${room}`,`chatReceiptHead:${room}`,`chatPrefHead:${room}:${playerId}`]);
     headSnapshot={msgRev:safe(payload(heads.get(`chatMsgHead:${room}`)).rev),rcptRev:safe(payload(heads.get(`chatReceiptHead:${room}`)).rev),prefRev:safe(payload(heads.get(`chatPrefHead:${room}:${playerId}`)).rev)};
     if(headSnapshot.msgRev&&headSnapshot.rcptRev&&headSnapshot.prefRev&&body.forceFull!==true&&safe(body.knownMsgRev)===headSnapshot.msgRev&&safe(body.knownRcptRev)===headSnapshot.rcptRev&&safe(body.knownPrefRev)===headSnapshot.prefRev)return {ok:true,notModified:true,...headSnapshot,items:[]};
     if(!headSnapshot.msgRev)headSnapshot.msgRev=await bumpChatMessageHead(room);
     if(!headSnapshot.rcptRev)headSnapshot.rcptRev=await bumpChatReceiptHead(room);
     if(!headSnapshot.prefRev)headSnapshot.prefRev=await bumpChatPreferenceHead(room,playerId);
   }
-  // One YDB batch read replaces separate preference and room-state reads.
-  const [prefRow, roomRow] = await kvGetBatch([`chatPref:${room}:${playerId}`, `chatRoom:${room}`]).then(rows => [rows.get(`chatPref:${room}:${playerId}`) || null, rows.get(`chatRoom:${room}`) || null]);
+  const prefRow=heads.get(`chatPref:${room}:${playerId}`), roomRow=heads.get(`chatRoom:${room}`);
   const prefData = payload(prefRow), roomData = payload(roomRow);
   const retentionDays = normalizeRetentionDays(prefData.retentionDays);
   const cutoff = Math.max(num(prefData.clearedBefore), num(roomData.purgeBefore), now() - retentionDays * 24 * 60 * 60 * 1000);
-  const [rows, receipts] = await Promise.all([kvPrefix(`chat:${room}:`, 300), getChatReceiptMap(room)]);
+  const rows = await kvPrefix(`chat:${room}:`,snapshot ? 80 : 300,true);
+  const receipts = await kvGetBatch(rows.map(row=>`chatReceipt:${room}:${payload(row).msgId}`));
+  const receipt = m => payload(receipts.get(`chatReceipt:${room}:${m.msgId}`));
   const items = rows
     .map(payload)
-    .filter(message => num(message.cryptoVersion) === 2 && num(message.createdAt) >= cutoff && Math.max(num(message.createdAt), num(message.updatedAt), num(receipts.get(message.msgId)?.updatedAt)) > after)
+    .filter(message => num(message.cryptoVersion) === 2 && num(message.createdAt) >= cutoff && Math.max(num(message.createdAt), num(message.updatedAt), num(receipt(message)?.updatedAt)) > after)
     .sort((a, b) => num(a.createdAt) - num(b.createdAt))
     .slice(-80)
-    .map(message => publicChatMessage(message, receipts.get(message.msgId)));
-  if (CFG.chatHeadEnabled) return {ok:true,items,...headSnapshot,notModified:false};
+    .map(message => publicChatMessage(message, receipt(message)));
+  if (snapshot || CFG.chatHeadEnabled) return {ok:true,items,...headSnapshot,notModified:false,retentionDays,cutoff,serverNow:now(),snapshot};
   return { ok: true, items };
 }
 async function actionChatMessageGet(event, body) {
@@ -4475,24 +4457,29 @@ async function actionChatPurgeBoth(event, body) {
 }
 async function actionChatReceipt(event, body, receiptKind) {
   const { playerId, friendId, room } = await requireFriendContext(event, body);
-  const msgIds=[...new Set((Array.isArray(body.msgIds)?body.msgIds:[body.msgId]).map(x=>sanitizeId(x,96)).filter(Boolean))].slice(0,100);
-  const msgId = sanitizeId(body.msgId || '', 96);
-  let messages = [];
-  if (msgIds.length) {
-    const rows=await Promise.all(msgIds.map(id=>findChatRow(room,id)));
-    messages=rows.filter(Boolean).map(payload);
-  } else if (CFG.chatHeadEnabled) {
-    throw new Error('chat_receipt_msg_ids_required');
-  } else if (msgId) {
-    const row = await findChatRow(room, msgId);
-    const message = payload(row);
-    if (row) messages = [message];
-  } else {
-    messages = (await kvPrefix(`chat:${room}:`, 300)).map(payload);
-  }
-  const incoming = messages.filter(message => num(message.cryptoVersion) === 2 && message.fromFriendId === friendId && message.toFriendId === playerId);
-  await Promise.all(incoming.map(message => putChatReceipt({ room, message, playerId, kind: receiptKind })));
-  return { ok: true, updated: incoming.length, at: now() };
+  const ids=[...new Set((Array.isArray(body.msgIds)?body.msgIds:[body.msgId]).map(x=>sanitizeId(x,96)).filter(Boolean))].slice(0,100);
+  if(!ids.length) return {ok:true,updated:0,at:now()};
+  const keys=ids.map(id=>`chatReceipt:${room}:${id}`);
+  const index=await kvGetBatch([...keys,...ids.map(id=>`chatById:${room}:${id}`)]);
+  const pending=ids.map((msgId,i)=>({msgId,pk:keys[i],row:index.get(keys[i]),chatPk:payload(index.get(`chatById:${room}:${msgId}`)).chatPk}))
+    .filter(x=>x.chatPk?.startsWith(`chat:${room}:`) && !payload(x.row)[receiptKind==='read'?'readAt':'deliveredAt']);
+  const messages=await kvGetBatch(pending.map(x=>x.chatPk));
+  let updated=0;
+  const at=now();
+  try {
+    for(const {msgId,pk,row,chatPk} of pending){
+      const m=payload(messages.get(chatPk));
+      if(m.msgId!==msgId || num(m.cryptoVersion)!==2 || m.fromFriendId!==friendId || m.toFriendId!==playerId) continue;
+      const old=payload(row);
+      const data={room,msgId,fromFriendId:friendId,toFriendId:playerId,updatedAt:at,updatedBy:playerId,
+        deliveredAt:old.deliveredAt||at,readAt:old.readAt||(receiptKind==='read'?at:0)};
+      const args={pk,type:'chatReceipt',owner:playerId,expiresAt:num(m.createdAt)+2592000000,data};
+      if(row){if(!await kvCompareAndPut({...args,row})) throw new Error('chat_receipt_conflict');}
+      else await kvInsert(args);
+      updated++;
+    }
+  } finally { if(updated && CFG.chatHeadEnabled) await bumpChatReceiptHead(room); }
+  return {ok:true,updated,at};
 }
 async function actionChatDelivered(event, body) {
   return actionChatReceipt(event, body, 'delivered');
@@ -9496,10 +9483,11 @@ module.exports = function privateInvites(d) {
     if(v.roomId&&!terminal.has(v.status)){const rr=await kvGet(`room:${v.roomId}`);if(!rr||payload(rr).status==='closed')return {ok:true,invite:view({...v,status:'completed'},p)};}
     return {ok:true,invite:view(v,p)};}
   async function list(event,body){
-    const {playerId:p}=await requirePlayer(event,body),prefix=`piIndex:${p}:`;
+    const {playerId:p,related}=await requirePlayer(event,body,id=>[`inboxHead:${id}`]),prefix=`piIndex:${p}:`;
+    let rev='';
     if(chatHeadEnabled&&!safe(body.cursor)){
-      const head=payload(await kvGet(`inboxHead:${p}`));
-      if(head.rev&&safe(body.revision)===safe(head.rev))return {ok:true,unchanged:true,revision:head.rev,invites:undefined,cursor:'',serverNow:now()};
+      rev=safe(payload(related.get(`inboxHead:${p}`)).rev)||await bumpInboxHead(p);
+      if(body.revision===rev)return {ok:true,notModified:true,unchanged:true,revision:rev,cursor:'',serverNow:now()};
     }
     const cursor=safe(body.cursor);if(cursor&&!cursor.startsWith(prefix))throw new Error('private_invite_cursor_invalid');
     const rows=await kvPrefixOrdered(prefix,50,cursor);
@@ -9514,7 +9502,7 @@ module.exports = function privateInvites(d) {
       const old=latest.get(v.from);if(!old||Number(v.createdAt)>Number(old.createdAt)||(v.createdAt===old.createdAt&&v.id>old.id))latest.set(v.from,v);
     }
     const invites=[...latest.values()].sort((a,b)=>b.createdAt-a.createdAt).map(v=>view(v,p));
-    const revision=chatHeadEnabled?safe(payload(await kvGet(`inboxHead:${p}`)).rev)||hash(JSON.stringify(invites)):hash(JSON.stringify(invites));
+    const revision=rev||hash(JSON.stringify(invites));
     return {ok:true,unchanged:body.revision===revision,revision,invites:body.revision===revision?undefined:invites,cursor:rows.length===50?rows[rows.length-1].pk:'',serverNow:now()};
   }
   async function cleanupRoom(v){if(!v.roomId)return;const row=await kvGet(`room:${v.roomId}`),room=payload(row);if(!row||room.status==='closed'){await Promise.all([releaseAccountGame(v.from,v.roomId),releaseAccountGame(v.to,v.roomId)]);return;}if(room.rankedMatchId||room.guestPlayerId)throw new Error('private_invite_already_starting');
@@ -20896,7 +20884,7 @@ import { requestSocialAction, getSocialServerBackoffState, getSocialSession, inv
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.34';
+const FRIENDS_BUILD = '9.6.34-cost2';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-rev1`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-rev1`;
 let _socialSessionRetryAt = 0;
@@ -21145,7 +21133,7 @@ const rememberDirectInvite = inv => {
 };
 const directInviteJobs = new Map();
 const directInviteOpened = new Set();
-let inviteUi=null, inviteCursor='', inviteRevision='', invitePollTimer=0, invitePollBusy=false, invitePollFailures=0;
+let inviteFullAt=0,inviteUi=null, inviteCursor='', inviteRevision='', invitePollTimer=0, invitePollBusy=false, invitePollFailures=0;
 const inviteChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('vi3-private-game-invites-v1'):null;
 const inviteTabId=(crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`).slice(0,80);
 const inviteLeaseKey='vi3:private-invite-coordinator:v1';
@@ -21218,11 +21206,13 @@ const pollPrivateInvites=async()=>{
  if(directInviteLock && !directInviteOpened.has(directInviteLock) && (directInviteIntents.get(directInviteLock)||0)<Date.now()){directInviteIntents.delete(directInviteLock);directInviteFastUntil.delete(directInviteLock);directInviteLock='';inviteUi?.close();W.NotificationSystem?.warning?.('Время подключения истекло. Приглашение доступно во вкладке «Приглашения».');}
  invitePollBusy=true;const started=Date.now();
  try{
-   const result=await _core.listGameInvites({cursor:'',revision:inviteRevision});invitePollFailures=0;
+   const full=Date.now()-inviteFullAt>=300000;
+   const result=await _core.listGameInvites({cursor:'',revision:full?'':inviteRevision});invitePollFailures=0;
+   if(full)inviteFullAt=Date.now();
    // Other people's pending invitations never enable fast polling.
    inviteAwaitingResponse=hasDirectInviteIntent();
    for(const inv of result.invites||[]) { if(await continueDirectInvite(inv)) break; }
-   if(result.revision&&result.revision!==inviteRevision){inviteRevision=result.revision;inviteBroadcast('changed',{revision:inviteRevision});
+   if(result.revision&&(full||result.revision!==inviteRevision)){inviteRevision=result.revision;inviteBroadcast('changed',{revision:inviteRevision});
     for(const inv of result.invites||[]){if(directInviteOpened.has(inv.id))continue;if(inviteSeen.get(inv.id)===inv.revision)continue;inviteSeen.set(inv.id,inv.revision);if((inv.role==='recipient'&&inv.status==='pending')||(inv.role==='sender'&&inv.status==='accepted')||inv.status==='ready'){await showPrivateInvite(inv);break;}}
    }
    traceFriends('invite_poll',{outcome:'ok',durationMs:Date.now()-started,source:'active_tab'});
@@ -21234,9 +21224,7 @@ inviteChannel?.addEventListener('message',event=>{const m=event.data;if(!m||m.ta
 const onDirectFriendsChat = event => {
   const envelope = event?.detail;
   if (!envelope || envelope.senderId === _core?.identity?.friendId || envelope.recipientId !== _core?.identity?.friendId) return;
-  const push = { kind: 'CHAT_MESSAGE', cryptoVersion: 2, crypto: envelope.crypto, clientMsgId: envelope.clientMsgId, msgId: envelope.clientMsgId, fromFriendId: envelope.senderId, toFriendId: envelope.recipientId, createdAt: envelope.createdAt };
-  const gameChat = W.__warHeartsPrivateChat;
-  if (gameChat?.friendId === envelope.senderId) gameChat.pushIncomingChat?.(push);
+  if(!D.hidden && _ui?.getActiveChatFriendId?.()===envelope.senderId)_core?.wakeChat(envelope.senderId,900);
 };
 W.addEventListener('friends:chat-direct', onDirectFriendsChat);
 const handlePushes = async items => {
@@ -21244,16 +21232,7 @@ const handlePushes = async items => {
     if (isStaleSessionPush(push)) continue;
     if (push.kind === 'GAME_INVITE_V2') { await showPrivateInvitePush(push); continue; }
     if (push.kind === 'CHAT_MESSAGE') {
-      const gameChat = W.__warHeartsPrivateChat;
-      if (gameChat?.friendId === push.fromFriendId && gameChat.pushIncomingChat?.(push)) {
-        await _core.markChatRead?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
-        continue;
-      }
-      const activeChatId = _ui?.getActiveChatFriendId?.() || '';
-      if (activeChatId && activeChatId === push.fromFriendId && _ui?.pushIncomingChat?.(push)) {
-        await _core.markChatRead?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
-        continue;
-      }
+      if(!D.hidden && _core?.wakeChat(push.fromFriendId,200))continue;
       let name = 'Друг';
       try {
         const prof = await _core.getProfile(push.fromFriendId);
@@ -21611,7 +21590,7 @@ export const setFriendsEmbeddedActive = async ({ contextId = '', active = false 
 export const getFriendsCoreService = async () => {
   if (!_core) {
     const { FriendsCore } = await import(FRIENDS_CORE_URL);
-    _core = new FriendsCore();
+    _core ||= new FriendsCore();
   }
   if (!_core.isReady()) {
     await applyIdentity();
@@ -21659,9 +21638,7 @@ export const mountFriendsBlock = async ({ container } = {}) => {
       return Number(typeof v === 'object' ? v.count : v || 0);
     },
     onUnreadClick: friendId => openFriendsChat(friendId),
-    chatTransportFactory: true,
     onChatOpened: async friendId => {
-      await _core.markChatRead?.({ friendId }).catch(() => null);
       clearUnread(friendId, { refresh: false });
     },
     onVoiceStateChange: publishVoiceActivity
@@ -21715,6 +21692,10 @@ export const mountFriendsBlock = async ({ container } = {}) => {
     const onSwPushClick = async event => {
       const data = event.data || {};
       if (data.type === 'PUSH_NOTIFICATION_RECEIVED') {
+        if(data.kind==='CHAT_MESSAGE'&&!D.hidden&&D.hasFocus()&&_core?.isReady()&&data.fromFriendId&&_ui?.getActiveChatFriendId?.()===data.fromFriendId&&_ui.pushIncomingChat(data)){
+          event.ports?.[0]?.postMessage({received:true});
+          return;
+        }
         if (data.kind === 'GAME_INVITE_V2') {
           if(D.hidden || !_core?.isReady?.())return;
           let id=String(data.inviteId||'');
@@ -22601,6 +22582,20 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     }
   };
   const sendSnapshot = () => send('GC_SNAPSHOT', buildSnapshot({ config }));
+  // Only invalidate the game view. The existing capability-checked RPC returns the snapshot.
+  let watched='',unwatch=null,chatEpoch=0;
+  const bindChat=async id=>{
+    const epoch=++chatEpoch;
+    unwatch?.();unwatch=null;watched=id;
+    if(!id||gameCollapsed||document.hidden||!alive)return;
+    try{
+      const core=await (await import('../friends/friends-block.js')).getFriendsCoreService();
+      if(epoch!==chatEpoch||!alive)return;
+      unwatch=core.watchChat(id,()=>{if(epoch===chatEpoch)send('GC_CHAT_CHANGED');});
+    }catch{if(epoch===chatEpoch)send('GC_CHAT_CHANGED');}
+  };
+  const visibility=()=>void bindChat(watched);
+  document.addEventListener('visibilitychange',visibility);
   const handleFriendsRequest = async payload => {
     const requestId = safe(payload?.requestId);
     const method = safe(payload?.method);
@@ -22738,6 +22733,10 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     if (!alive || e.source !== iframe?.contentWindow) return;
     const d = e.data || {};
     if (d.kind !== 'vitrina:game' || d.bridgeId !== bridgeId) return;
+    if(d.type==='GC_CHAT_VIEW'){
+      try{requireCapability(d.payload,['war_hearts']);void bindChat(safe(d.payload.friendId).slice(0,96));}catch{}
+      return;
+    }
     if (d.type === 'GC_SCREEN_ACTIVE') {
       try{requireCapability(d.payload,['war_hearts']);screenActive=d.payload?.active===true;gameWake.setActive(screenActive&&!gameCollapsed);}catch{}
       return;
@@ -22846,7 +22845,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       return;
     }
     if (d.type === 'GC_COLLAPSE_GAME') {
-      gameCollapsed=true;gameWake.setActive(false);
+      gameCollapsed=true;visibility();gameWake.setActive(false);
       publishGameActivity(true, 'collapsed_running', d.payload?.gameId || 'war_hearts');
       const host = document.querySelector('.gc-host.is-mounted');
       if (host) {
@@ -22907,11 +22906,11 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
           };
           // Re-handshake: если Safari/iOS выгрузил JS-state Башни, она заново получит bridgeId и gameId.
           post('GC_INIT', makeInitPayload({ gameId }));
-          gameCollapsed=false;gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
+          gameCollapsed=false;visibility();gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
           post('GC_SNAPSHOT', buildSnapshot({ config }));
           setTimeout(() => {
             post('GC_INIT', makeInitPayload({ gameId }));
-            gameCollapsed=false;gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
+            gameCollapsed=false;visibility();gameWake.setActive(screenActive);post('GC_RESTORE_GAME', { gameId, at: Date.now() });
             post('GC_SNAPSHOT', buildSnapshot({ config }));
           }, 160);
         };
@@ -22937,7 +22936,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
       return;
     }
     if (d.type === 'GC_CLOSE') {
-      screenActive=false;gameWake.setActive(false);
+      void bindChat('');screenActive=false;gameWake.setActive(false);
       publishGameActivity(false, 'closed', d.payload?.gameId || '');
       try {
         W.eventLogger?.log?.('FEATURE_USED', 'global', { feature: 'game_center_close', revision: safe(config.revision || '') });
@@ -22974,7 +22973,7 @@ export const createGameBridgeHost = ({ iframe, config = {}, onState } = {}) => {
     destroy() {
       gameWake.destroy();
       publishGameActivity(false, 'destroyed', '');
-      alive = false;
+      alive = false;void bindChat('');document.removeEventListener('visibilitychange',visibility);
       activeFriendsRequests.clear();
       activeSignalingRequests.clear();
       W.removeEventListener('message', onMessage);
@@ -28361,6 +28360,9 @@ window.addEventListener('pagehide', () => {
 }, { once: true });
 
 const normalizeServerUsage = raw => ({
+  syncBuild:raw?.syncBuild==='cost2'?'cost2':'',
+  headsEnabled:typeof raw?.headsEnabled==='boolean'?raw.headsEnabled:null,
+  notModified:raw?.notModified===true, emptyPoll:raw?.emptyPoll===true,
   ydbConsumedRu: raw?.ydbConsumedRu != null && Number.isFinite(Number(raw.ydbConsumedRu)) && Number(raw.ydbConsumedRu) >= 0 ? Number(raw.ydbConsumedRu) : null,
   ydbRuAttempts: Math.floor(number(raw?.ydbRuAttempts)),
   ydbRuReportedAttempts: Math.floor(number(raw?.ydbRuReportedAttempts)),
@@ -28463,6 +28465,17 @@ const aggregateEvents = events => {
       lastAt: 0
     };
     row.calls++;
+    const stats=row.sync||={modes:{},notModified:0,empty:0,emptyRu:0,emptyQueries:0,emptyMissing:0,buildCalls:0,headsOn:0,batchErrors:0,latency:[]};
+    const u=item.serverUsage||{};
+    if(item.rpcMode)stats.modes[item.rpcMode]=(stats.modes[item.rpcMode]||0)+1;
+    stats.batchErrors+=number(item.batchErrors);
+    if(u.syncBuild==='cost2'){stats.buildCalls++;if(u.headsEnabled)stats.headsOn++;}
+    if(u.notModified)stats.notModified++;
+    if(u.notModified||(['chat_poll','push_poll','signal_poll','game_invite_list_v2'].includes(item.action)&&u.emptyPoll)){
+      stats.empty++;stats.emptyRu+=number(u.ydbConsumedRu);stats.emptyQueries+=number(u.queryCount);
+      if(u.ydbConsumedRu==null||u.ydbRuReportedAttempts<Math.max(u.queryCount,u.ydbRuAttempts))stats.emptyMissing++;
+    }
+    stats.latency.push(number(item.durationMs));
     row.requestBytes += number(item.requestBytes);
     row.responseBytes += number(item.responseBytes);
     row.durationMs += number(item.durationMs);
@@ -28506,6 +28519,10 @@ const aggregateEvents = events => {
     row.lastAt = Math.max(row.lastAt, item.at);
     map.set(key, row);
   });
+  for(const {sync} of map.values()){
+    const sorted=sync.latency.sort((a,b)=>a-b);
+    sync.p95Ms=Math.round(sorted[Math.ceil(sorted.length*0.95)-1]);delete sync.latency;
+  }
   return [...map.values()].sort((left, right) => right.calls - left.calls || right.lastAt - left.lastAt);
 };
 
@@ -28630,6 +28647,8 @@ const recordUsageUnsafe = row => {
     cached: row?.cached === true,
     suppressed: row?.suppressed === true,
     suppressionReason: safe(row?.suppressionReason),
+    rpcMode:['draft_read','draft_write','recovery','offer','answer','ice','full','revision','initial'].includes(row?.rpcMode)?row.rpcMode:'',
+    batchErrors:Math.floor(number(row?.batchErrors)),
     serverUsagePresent: !!rawServerUsage && typeof rawServerUsage === 'object',
     serverUsage: normalizeServerUsage(rawServerUsage),
     initiator: safe(row?.initiator || (row?.source === 'resource_timing' ? 'resource_timing' : row?.action ? classifyCloudUsage(row) : 'unknown')).slice(0,80),
@@ -28686,6 +28705,15 @@ export const recordSuppressedCloudAttempt = ({ action = '', reason = 'client_gua
     exact: true
   });
 
+function rpcMode(action,body){
+  if(!['game_draft','signal_send','chat_poll','push_poll','game_invite_list_v2'].includes(action))return '';
+  try{
+    const data=JSON.parse(body);
+    if(action==='game_draft')return data.write?'draft_write':data.recoveryInfo?'recovery':'draft_read';
+    if(action==='signal_send')return ['offer','answer','ice'].includes(data.type)?data.type:'';
+    return data.forceFull?'full':(data.knownRev||data.knownMsgRev||data.revision)?'revision':'initial';
+  }catch{return '';}
+}
 export const meteredJsonFetch = async (url, { action = '', service = 'cloud_functions', operation = 'invoke', init = {} } = {}) => {
   const startedAt = performance.now();
   const initiator = captureInitiator();
@@ -28720,6 +28748,8 @@ export const meteredJsonFetch = async (url, { action = '', service = 'cloud_func
       responseBytes: bytes(responseText),
       durationMs: performance.now() - startedAt,
       serverUsage: result?.usage,
+      rpcMode:rpcMode(action,requestBody),
+      batchErrors:action==='chat_send_batch_v2'&&Array.isArray(result?.results)?result.results.filter(x=>x?.ok!==true).length:0,
       errorCode: status >= 400 || result?.ok === false ? safe(result?.errorCode || result?.error || result?.reason || result?.code || `http_${status}`) : '',
       errorFingerprint: await errorFingerprint(status >= 400 || result?.ok === false ? result?.errorCode || result?.error || result?.reason || result?.code || '' : ''),
       retryAfterMs: responseRetryAfterMs(response),
@@ -31892,7 +31922,7 @@ export default { openTrackStatisticsModal };
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
 const SW_VERSION = '9.6.34';
 const SW_CACHE_REVISION = 'p2p-recovery-2-private-invites-1';
-const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-1-ru-step5`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
+const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-2-cost2`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 let isAirplaneMode = false;
 
 const CORE_ASSETS = ['./scripts/offline/transfer-activity.js','./scripts/offline/download-queue.js','./scripts/offline/p2p-config.js','./scripts/offline/p2p-catalog.js','./scripts/offline/p2p-transfer.js','./scripts/offline/p2p-recovery.js','./scripts/offline/yandex-disk-source.js','./','./index.html','./oauth-callback.html','./manifest.json','./albums.json','./audio/silence.mp3','./data/lyrics-index-v1.json','./data/track-profiles-index.json','./styles/base.css','./styles/ui-core.css','./styles/main.css','./styles/album-carousel.css','./styles/player.css','./styles/showcase.css','./styles/offline.css','./styles/profile.css','./styles/shards.css','./styles/games.css','./img/logo.png','./icons/ui-sprite.svg','./icons/favicon-32.png','./icons/favicon-16.png','./icons/apple-touch-icon.png','./scripts/vendor/howler.min.js','./scripts/core/bootstrap.js','./scripts/core/config.js','./scripts/core/utils.js','./scripts/core/static-media-catalog.js','./scripts/core/static-media.js','./scripts/core/audio-source-policy.js','./scripts/core/app-activity.js','./scripts/core/cloud-usage-meter.js','./scripts/core/favorites-manager.js','./scripts/core/device-identity.js','./scripts/core/device-context.js','./scripts/core/device-profile.js','./scripts/core/device-linking.js','./scripts/core/yandex-auth.js','./scripts/core/social-session.js','./scripts/core/timezone-policy.js','./scripts/core/yandex-backup-v7.js','./src/PlayerCore.js','./src/player-core/media-session.js','./src/player-core/ios-audio-keeper.js'];
@@ -31957,7 +31987,7 @@ const cachedStatic = async (request, mirrored) => {
 self.addEventListener('install', e => e.waitUntil((async () => {
   const cache = await caches.open(CORE_CACHE);
   // 20261210-invite-idle-13: same cache namespace, refresh patched modules and fill only missing shell entries.
-  const gamePatchAssets = new Set(["./scripts/app/games/bridge-host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/friends-diagnostics.js", "./scripts/core/invite-center.js", "./scripts/app/friends/friends-block.js", "./scripts/core/social-session.js"].map(norm)); // 20261216-session-27
+  const gamePatchAssets = new Set(["./scripts/app/profile/settings-console-section.js","./scripts/app/games/bridge-host.js", "./scripts/core/cloud-usage-meter.js", "./scripts/core/friends-diagnostics.js", "./scripts/core/invite-center.js", "./scripts/app/friends/friends-block.js", "./scripts/core/social-session.js"].map(norm)); // 20261216-session-27
   const assets = [];
   for (const asset of new Set(STATIC_ASSETS)) {
     if (gamePatchAssets.has(norm(asset)) || !(await cache.match(new Request(norm(asset))))) assets.push(asset);
@@ -32168,7 +32198,7 @@ self.addEventListener('push', e => {
       createdAt: Number(data.createdAt || Date.now())
     };
     const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (kind === 'GAME_INVITE_V2') {
+    if (kind === 'GAME_INVITE_V2' || kind === 'CHAT_MESSAGE') {
       const visible = clientsList.filter(client => client.visibilityState === 'visible');
       const delivered = await Promise.all(visible.map(client => new Promise(resolve => {
         const channel = new MessageChannel();
