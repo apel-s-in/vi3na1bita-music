@@ -3036,6 +3036,11 @@ async function putChatReceipt({ room, message, playerId, kind }) {
   await kvPut({ pk, type: 'chatReceipt', owner: message.toFriendId, expiresAt: num(message.createdAt) + 30 * 24 * 60 * 60 * 1000, data: receipt });
   return receipt;
 }
+async function actionChatPeerRegister(event,body){const {playerId,friendId,room}=await requireFriendContext(event,body);const peerId=sanitizeId(body.peerId,140);if(!peerId||!peerId.startsWith(`${playerId}:chat:`))throw new Error('chat_peer_identity_invalid');const pk=`chatPeer:${room}:${playerId}`;await kvPut({pk,type:'chatPeer',owner:playerId,expiresAt:now()+45000,data:{room,playerId,friendId,peerId,updatedAt:now(),expiresAt:now()+45000}});return {ok:true,peerId,expiresAt:now()+45000};}
+async function actionChatPeerSignalSend(event,body){const {playerId,friendId,room}=await requireFriendContext(event,body);const fromPeerId=sanitizeId(body.fromPeerId,140),type=sanitizeId(body.type,20);if(!fromPeerId||!fromPeerId.startsWith(`${playerId}:chat:`)||!['offer','answer','ice'].includes(type))throw new Error('chat_peer_identity_invalid');const sender=payload(await kvGet(`chatPeer:${room}:${playerId}`)),target=payload(await kvGet(`chatPeer:${room}:${friendId}`));if(sender.peerId!==fromPeerId||!target.peerId||target.expiresAt<now())return {ok:false,reason:'chat_peer_unavailable'};const data=normalizeSignalPayload(type,body.data);const seq=`${now().toString().padStart(13,'0')}_${crypto.randomBytes(4).toString('hex')}`;const expiresAt=now()+2*60*1000;await kvPut({pk:`chatPeerSignal:${room}:${target.peerId}:${seq}`,type:'chatPeerSignal',owner:friendId,expiresAt,data:{seq,room,fromFriendId:playerId,toFriendId:friendId,fromPeerId,toPeerId:target.peerId,type,data,createdAt:now(),expiresAt}});return {ok:true,seq};}
+async function actionChatPeerSignalPoll(event,body){const {playerId,room}=await requireFriendContext(event,body);const peerId=sanitizeId(body.peerId,140);if(!peerId||!peerId.startsWith(`${playerId}:chat:`))throw new Error('chat_peer_identity_invalid');const own=payload(await kvGet(`chatPeer:${room}:${playerId}`));if(own.peerId!==peerId||own.expiresAt<now())return {ok:false,reason:'chat_peer_not_registered'};const rows=await kvPrefixOrdered(`chatPeerSignal:${room}:${peerId}:`,40,'');const messages=rows.map(payload).filter(x=>x?.toFriendId===playerId&&x?.toPeerId===peerId&&x.expiresAt>now());return {ok:true,messages};}
+async function actionChatPeerSignalAck(event,body){const {playerId,room}=await requireFriendContext(event,body);const peerId=sanitizeId(body.peerId,140);const seq=sanitizeId(body.seq,140);if(!peerId||!seq||!peerId.startsWith(`${playerId}:chat:`))throw new Error('chat_peer_identity_invalid');const row=await kvGet(`chatPeerSignal:${room}:${peerId}:${seq}`);if(row&&payload(row).toPeerId===playerId)await kvDelete(row.pk);return {ok:true};}
+
 async function actionChatSendV2(event, body) {
   if (!CFG.chatE2eeV2) {
     throw new Error('chat_e2ee_disabled');
@@ -3076,6 +3081,7 @@ async function actionChatSendV2(event, body) {
   const webPush = await sendSystemWebPush({ toPlayerId: toFriendId, title: `💬 ${fromName}`, body: 'Новое сообщение', url: `./?openFriends=1&chatWith=${encodeURIComponent(playerId)}`, tag: `chat-${room}`, requireInteraction: true, kind: 'CHAT_MESSAGE', fromFriendId: playerId, msgId });
   return { ok: true, msgId, clientMsgId, cryptoVersion: 2, createdAt, webPush };
 }
+async function actionChatSendBatchV2(event,body){const items=Array.isArray(body.items)?body.items.slice(0,20):[];if(!items.length)throw new Error('chat_batch_empty');const results=[];for(const item of items){const clientMsgId=sanitizeId(item?.clientMsgId||item?.crypto?.clientMsgId,120);try{const result=await actionChatSendV2(event,{toFriendId:item?.toFriendId,clientMsgId,crypto:item?.crypto});results.push({clientMsgId,ok:result?.ok!==false,...result});}catch(error){results.push({clientMsgId,ok:false,error:safe(error?.message||'chat_batch_item_failed'),status:Number(error?.httpStatus||error?.status||500)});}}return {ok:true,results};}
 async function actionChatSettingsGet(event, body) {
   const { playerId, room } = await requireFriendContext(event, body);
   return { ok: true, settings: await getChatPreference(room, playerId) };
@@ -7912,7 +7918,12 @@ const ACTIONS = {
   presence_batch: actionPresenceBatch,
   push_send: actionPushSend,
   push_poll: actionPushPoll,
+  chat_peer_register: actionChatPeerRegister,
+  chat_peer_signal_send: actionChatPeerSignalSend,
+  chat_peer_signal_poll: actionChatPeerSignalPoll,
+  chat_peer_signal_ack: actionChatPeerSignalAck,
   chat_send_v2: actionChatSendV2,
+  chat_send_batch_v2: actionChatSendBatchV2,
   chat_update_v2: actionChatUpdateV2,
   chat_delete_v2: actionChatDeleteV2,
   chat_poll: actionChatPoll,
