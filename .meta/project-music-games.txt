@@ -1842,7 +1842,7 @@ import { requestSocialAction, getSocialServerBackoffState, getSocialSession, inv
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.37';
+const FRIENDS_BUILD = '9.6.38';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-rev1`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-rev1`;
 let _socialSessionRetryAt = 0;
@@ -2655,7 +2655,9 @@ export const mountFriendsBlock = async ({ container } = {}) => {
         return;
       }
       if (data.type === 'PUSH_NOTIFICATION_RECEIVED') {
-        if(data.kind==='CHAT_MESSAGE'&&!D.hidden&&D.hasFocus()&&_core?.isReady()&&data.fromFriendId&&_ui?.getActiveChatFriendId?.()===data.fromFriendId&&_ui.pushIncomingChat(data)){
+        if(data.kind==='CHAT_MESSAGE'&&!D.hidden&&_core?.isReady?.()&&data.fromFriendId){
+          if(_ui?.getActiveChatFriendId?.()===data.fromFriendId) _core.wakeChat(data.fromFriendId,0);
+          else await handlePushes([{kind:'CHAT_MESSAGE',fromFriendId:data.fromFriendId,msgId:data.msgId,pushId:data.pushId,createdAt:data.createdAt}]);
           event.ports?.[0]?.postMessage({received:true});
           return;
         }
@@ -3893,7 +3895,7 @@ if (typeof window !== 'undefined') {
 //=================================================
 // FILE: /service-worker.js
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
-const SW_VERSION = '9.6.37';
+const SW_VERSION = '9.6.38';
 const SW_CACHE_REVISION = 'p2p-recovery-2-private-invites-1-chat-push-2';
 const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-2-cost2`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 let isAirplaneMode = false;

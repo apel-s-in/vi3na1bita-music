@@ -3116,7 +3116,7 @@ async function actionPushAck(event, body) {
   const at = now();
   const expiresAt = at + 7 * 24 * 60 * 60 * 1000;
   await Promise.all(ids.map(pushId => kvPut({ pk: `pushAck:${playerId}:${deviceId}:${pushId}`, type: 'pushAck', owner: playerId, expiresAt, data: { playerId, deviceId, pushId, ackedAt: at } })));
-  if (CFG.chatHeadEnabled) await bumpInboxHead(playerId);
+  // pushAck is device-scoped; it must not invalidate the shared invite/push revision.
   return { ok: true, deviceId, acked: ids.length };
 }
 function chatRoomId(a, b) {
