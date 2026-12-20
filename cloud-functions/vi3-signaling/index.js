@@ -771,7 +771,7 @@ async function requireFriendContext(event, body, { friendFields = ['friendId', '
   const friendId = sanitizeId(friendFields.map(field => body?.[field]).find(value => safe(value)));
   const auth = await requirePlayer(event, body, player => {
     const room = chatRoomId(player,friendId);
-    return [`friend:${player}:${friendId}`, ...(poll ? [`chatMsgHead:${room}`,`chatReceiptHead:${room}`,`chatPrefHead:${room}:${player}`] : [])];
+    return [`friend:${player}:${friendId}`, ...(poll ? [`chatMsgHead:${room}`,`chatReceiptHead:${room}`,`chatPrefHead:${room}:${player}`,`chatPref:${room}:${player}`,`chatRoom:${room}`] : [])];
   });
   if (!friendId) throw new Error('friend_required');
   if (friendId === auth.playerId) {
@@ -3112,8 +3112,9 @@ async function actionChatPoll(event, body) {
     if(!headSnapshot.rcptRev)headSnapshot.rcptRev=await bumpChatReceiptHead(room);
     if(!headSnapshot.prefRev)headSnapshot.prefRev=await bumpChatPreferenceHead(room,playerId);
   }
-  const fullRows=await kvGetBatch([`chatPref:${room}:${playerId}`,`chatRoom:${room}`]);
-  const prefRow=fullRows.get(`chatPref:${room}:${playerId}`), roomRow=fullRows.get(`chatRoom:${room}`);
+  // requireFriendContext already batch-loads these rows with the revision heads.
+  // Reuse that snapshot: a changed chat_poll needs one fewer YDB round trip.
+  const prefRow=heads.get(`chatPref:${room}:${playerId}`), roomRow=heads.get(`chatRoom:${room}`);
   const prefData = payload(prefRow), roomData = payload(roomRow);
   const retentionDays = normalizeRetentionDays(prefData.retentionDays);
   const cutoff = Math.max(num(prefData.clearedBefore), num(roomData.purgeBefore), now() - retentionDays * 24 * 60 * 60 * 1000);
