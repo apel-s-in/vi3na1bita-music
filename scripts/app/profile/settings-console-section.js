@@ -1,3 +1,4 @@
+import { startMeasurement, stopMeasurement } from '../../core/measurement-diagnostics.js';
 import { importYdbServerCosts, getYdbServerCosts, clearYdbServerCosts } from '../../core/ydb-server-cost-import.js';
 import { clearGameDiagnostics, getGameDiagnostics, copyCloudUsageReport, downloadCloudUsageReport, getCloudUsageSnapshot, resetCloudUsage } from '../../core/cloud-usage-meter.js';
 
@@ -36,7 +37,21 @@ export const bindConsoleSettingsSection = root => {
     const activity = window.AppActivity?.getState?.() || {};
     const from = new Date(snapshot.observedFromAt).toLocaleString('ru-RU');
     const until = new Date(snapshot.observedUntilAt).toLocaleString('ru-RU');
+    const measure=snapshot.measurement;
     consoleRoot.innerHTML = `
+      <section class="cloud-console-card">
+        <h3>Замер сценария · диагностика v4</h3>
+        <p>Сервер: ${esc([...new Set(snapshot.recent.map(e=>e.serverUsage?.serverBuild).filter(Boolean))].join(", ")||"не наблюдался")}</p>
+        <p>Минут с запросами: ${measure.activeMinutes}. RU/час таких минут: ${Number(measure.ruPerRequestActiveHour||0).toFixed(1)}. Это не время активности пользователя.</p>
+        <div>${[['idle','Простой'],['chat','Чат'],['battle','Бой'],['music','Музыка']].map(([k,v])=>`<button type="button" data-measure-start="${k}">Начать: ${v}</button>`).join(' ')} <button type="button" data-measure-stop>Закончить замер</button></div>
+        <p>Предыдущий экспорт: ${measure.previousExport?`${new Date(measure.previousExport.at).toLocaleString()} · Δ ${Number(measure.comparison.ruDelta).toFixed(1)} RU / ${measure.comparison.callsDelta} вызовов (разница накопительных окон, не равных сценариев)`:'нет'}</p>
+        <p>Потери: cloud ${measure.dataLoss.cloudDropped||0}; game ${measure.dataLoss.gameDropped||0}. В журнале запросов ${measure.dataLoss.retained}/${measure.dataLoss.cloudCapacity}.</p>
+        <table><thead><tr><th>Топ по RU</th><th>Вызовы</th><th>RU</th><th>p50/p95/max, мс</th></tr></thead><tbody>${measure.top5.map(x=>`<tr><td>${esc(x.action)}</td><td>${x.calls}</td><td>${x.ru.toFixed(1)}</td><td>${x.latencyMs.p50}/${x.latencyMs.p95}/${x.latencyMs.max}</td></tr>`).join('')}</tbody></table>
+        <details><summary>Сегменты замера</summary>${measure.segments.map(x=>`<p>${esc(x.scenario)}: ${Math.round(x.durationMs/1000)} с · ${x.ru.toFixed(1)} RU · ${x.calls} вызовов ${x.endAt?'':'· идёт замер'}</p>`).join('')||'<p>Начните замер сценария выше.</p>'}</details>
+        <details><summary>Поминутный таймлайн (последние 60 минут с запросами)</summary><pre>${esc(JSON.stringify(measure.timeline.slice(-60),null,2))}</pre></details>
+        <details><summary>Режимы вызовов и стоимость боёв</summary><pre>${esc(JSON.stringify({byAction:measure.byAction,battles:measure.battleCosts},null,2))}</pre></details>
+        <button type="button" data-push-journal>Показать журнал push</button><pre data-push-output></pre>
+      </section>
       <div class="cloud-console-hero">
         <div><small>Сетевой режим</small><b>${activity.quiet ? 'ТИХИЙ' : activity.playing ? 'PLAYBACK' : 'АКТИВНЫЙ'}</b></div>
         <div><small>Наблюдаемых запросов</small><b>${snapshot.totals.networkCalls}</b></div>
@@ -139,6 +154,9 @@ export const bindConsoleSettingsSection = root => {
     } catch { window.NotificationSystem?.error?.('Не удалось прочитать JSON/JSONL или сохранить импорт'); }
   });
   consoleRoot.addEventListener('click', async event => {
+    const start=event.target.closest('[data-measure-start]');if(start){startMeasurement(start.dataset.measureStart);render();return;}
+    if(event.target.closest('[data-measure-stop]')){stopMeasurement();render();return;}
+    if(event.target.closest('[data-push-journal]')){const {readPushJournal}=await import('../../core/measurement-diagnostics.js');consoleRoot.querySelector('[data-push-output]').textContent=JSON.stringify(await readPushJournal(),null,2);return;}
     if (event.target.closest('[data-ydb-clear]')) { clearYdbServerCosts(); render(); return; }
     const filter = event.target.closest('[data-game-filter]');
     if (filter) { gameFilter = filter.dataset.gameFilter; paused = false; render(); return; }

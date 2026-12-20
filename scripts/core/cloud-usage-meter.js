@@ -1,3 +1,4 @@
+import { diagnosticSummary, rememberDiagnosticExport, readPushJournal } from './measurement-diagnostics.js';
 import { getYdbServerCosts } from './ydb-server-cost-import.js';
 import { getBattleJournal } from './battle-journal.js';
 import { getFriendsDiagnostics } from './friends-diagnostics.js';
@@ -234,6 +235,7 @@ window.addEventListener('pagehide', () => {
 }, { once: true });
 
 const normalizeServerUsage = raw => ({
+  serverBuild: /^[a-zA-Z0-9_.:-]{1,100}$/.test(raw?.serverBuild||'')?raw.serverBuild:'unknown',
   syncBuild:raw?.syncBuild==='cost2'?'cost2':'',
   headsEnabled:typeof raw?.headsEnabled==='boolean'?raw.headsEnabled:null,
   notModified:raw?.notModified===true, emptyPoll:raw?.emptyPoll===true,
@@ -525,6 +527,9 @@ const recordUsageUnsafe = row => {
     batchErrors:Math.floor(number(row?.batchErrors)),
     serverUsagePresent: !!rawServerUsage && typeof rawServerUsage === 'object',
     serverUsage: normalizeServerUsage(rawServerUsage),
+    trigger: ['timer','visibility_return','push_wake','after_send','recovery','retry','user_open'].includes(row?.trigger)?row.trigger:'unknown',
+    modeReason: /^[a-zA-Z0-9_:-]{1,80}$/.test(row?.modeReason||'')?row.modeReason:'unknown',
+    resourceClass: ['js','album_json','json','cover','audio','other'].includes(row?.resourceClass)?row.resourceClass:'other',
     initiator: safe(row?.initiator || (row?.source === 'resource_timing' ? 'resource_timing' : row?.action ? classifyCloudUsage(row) : 'unknown')).slice(0,80),
     concurrentAtStart: Math.floor(number(row?.concurrentAtStart)),
     context: row?.context && typeof row.context === 'object' ? { ...runtimeContext(), ...row.context } : runtimeContext(),
@@ -588,7 +593,7 @@ function rpcMode(action,body){
     return data.forceFull?'full':(data.knownRev||data.knownMsgRev||data.revision)?'revision':'initial';
   }catch{return '';}
 }
-export const meteredJsonFetch = async (url, { action = '', service = 'cloud_functions', operation = 'invoke', init = {} } = {}) => {
+export const meteredJsonFetch = async (url, { action = '', service = 'cloud_functions', operation = 'invoke', trigger = 'unknown', modeReason = 'unknown', init = {} } = {}) => {
   const startedAt = performance.now();
   const initiator = captureInitiator();
   const context = runtimeContext();
@@ -614,7 +619,7 @@ export const meteredJsonFetch = async (url, { action = '', service = 'cloud_func
     recordCloudUsage({
       service,
       operation,
-      action,
+      action, trigger, modeReason,
       host: new URL(url, location.href).host,
       correlationKey: requestCorrelationKey,
       status,
@@ -637,7 +642,7 @@ export const meteredJsonFetch = async (url, { action = '', service = 'cloud_func
     recordCloudUsage({
       service,
       operation,
-      action,
+      action, trigger, modeReason,
       host: new URL(url, location.href).host,
       correlationKey: requestCorrelationKey,
       status,
@@ -751,6 +756,7 @@ export const getCloudUsageSnapshot = () => {
     observedUntilAt,
     observedWindowMs: Math.max(0,observedUntilAt-observedFromAt),
     updatedAt: state.updatedAt,
+    measurement: diagnosticSummary(events,getBattleJournal(),{cloudDropped:state.droppedEvents,cloudCapacity:MAX_EVENTS,retained:events.length,gameDropped,gameCapacity:600,persistenceErrors:state.persistenceErrors}),
     rows,
     categories:usageCategories(rows),
     importedServerCosts:getYdbServerCosts(),
@@ -845,7 +851,10 @@ export const buildCloudUsageReport = async () => {
   const activity = window.AppActivity?.getState?.() || {};
   const backupScheduler = window.BackupSyncEngine?.getSchedulerState?.() || null;
   return {
-    schema: 'vi3-cloud-usage-report-v3',
+    schema: 'vi3-cloud-usage-report-v4',
+    summary: snapshot.measurement,
+    deviceLabel: reportDeviceLabel(),
+    pushDecisions: await readPushJournal(),
     rpcEfficiency: {
       measurement: 'YDB query calls; not consumed RU or billing',
       rows: snapshot.rows.map(row => ({
@@ -934,6 +943,7 @@ export const downloadCloudUsageReport = async () => {
   link.style.display = 'none';
   document.body.appendChild(link);
   link.click();
+  rememberDiagnosticExport(report.summary);
   setTimeout(() => {
     URL.revokeObjectURL(url);
     link.remove();
@@ -944,6 +954,7 @@ export const downloadCloudUsageReport = async () => {
 export const copyCloudUsageReport = async () => {
   const report = await buildCloudUsageReport();
   await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+  rememberDiagnosticExport(report.summary);
   return report;
 };
 
@@ -991,7 +1002,8 @@ const observeMediaEntry = async entry => {
   if (seenMediaEntries.size > 1024) seenMediaEntries.delete(Array.from(seenMediaEntries)[0]);
   const transfer = number(entry.transferSize), encoded = number(entry.encodedBodySize);
   const cached = transfer === 0 && encoded > 0;
-  recordCloudUsage({ service: service === 'object_storage' && media ? 'object_storage_media' : service,
+  recordCloudUsage({
+    resourceClass:/\.(mp3|ogg|m4a|aac|flac)$/i.test(url.pathname)?'audio':/\.js$/i.test(url.pathname)?'js':/albums.*\.json$/i.test(url.pathname)?'album_json':/\.json$/i.test(url.pathname)?'json':/\.(jpg|jpeg|png|webp|avif)$/i.test(url.pathname)?'cover':'other', service: service === 'object_storage' && media ? 'object_storage_media' : service,
     operation: cached ? 'CACHE_HIT' : Number(entry.responseStatus) === 206 ? 'RANGE' : 'GET',
     action: media ? 'MEDIA' : 'RESOURCE', host: url.host,
     status: number(entry.responseStatus), cached,
