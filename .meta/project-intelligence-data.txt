@@ -21093,6 +21093,11 @@ const openFriendsChat = async friendId => {
   try {
     const friendsKey = W.APP_CONFIG?.SPECIAL_FRIENDS_KEY || '__friends__';
     if (W.AlbumsManager?.getCurrentAlbum?.() !== friendsKey) await W.AlbumsManager?.loadAlbum?.(friendsKey);
+    await resumeFriendsBackgroundTasks();
+    if (!_core?.isReady?.()) return false;
+    // Warm the existing chat cache before mounting the modal. This makes a
+    // push-click show the stored history immediately instead of an empty shell.
+    await _core.getChatMessages({ friendId, forceFull: false });
     return !!(await _ui?.openChat?.(friendId));
   } catch {
     return false;
@@ -21700,8 +21705,13 @@ export const mountFriendsBlock = async ({ container } = {}) => {
       }
       if (data.type === 'PUSH_NOTIFICATION_RECEIVED') {
         if(data.kind==='CHAT_MESSAGE'&&!D.hidden&&_core?.isReady?.()&&data.fromFriendId){
-          if(_ui?.getActiveChatFriendId?.()===data.fromFriendId) _core.wakeChat(data.fromFriendId,0);
-          else await handlePushes([{kind:'CHAT_MESSAGE',fromFriendId:data.fromFriendId,msgId:data.msgId,pushId:data.pushId,createdAt:data.createdAt}]);
+          if (_ui?.getActiveChatFriendId?.() === data.fromFriendId) {
+            _core.wakeChat(data.fromFriendId, 0);
+          } else {
+            // Foreground notification is an in-app toast/modal only, never a system push.
+            const accepted = _ui?.pushIncomingChat?.({kind:'CHAT_MESSAGE',fromFriendId:data.fromFriendId,msgId:data.msgId,pushId:data.pushId,createdAt:data.createdAt});
+            if (!accepted) void handlePushes([{kind:'CHAT_MESSAGE',fromFriendId:data.fromFriendId,msgId:data.msgId,pushId:data.pushId,createdAt:data.createdAt}]);
+          }
           event.ports?.[0]?.postMessage({received:true});
           return;
         }
