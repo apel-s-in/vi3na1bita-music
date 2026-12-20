@@ -1,4 +1,3 @@
-import { importYdbServerCosts, getYdbServerCosts, clearYdbServerCosts } from '../../core/ydb-server-cost-import.js';
 import { clearGameDiagnostics, getGameDiagnostics, copyCloudUsageReport, downloadCloudUsageReport, getCloudUsageSnapshot, resetCloudUsage } from '../../core/cloud-usage-meter.js';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -37,35 +36,21 @@ export const bindConsoleSettingsSection = root => {
     const from = new Date(snapshot.observedFromAt).toLocaleString('ru-RU');
     const until = new Date(snapshot.observedUntilAt).toLocaleString('ru-RU');
     const measure=snapshot.measurement;
-    const top = measure.top5 || [];
+    const top=measure.top5||[];
     consoleRoot.innerHTML = `
       <section class="cloud-console-card cloud-console-clean">
-        <header><h3>Диагностика за последние 24 часа</h3><small>Сбор идёт автоматически · ${esc(snapshot.deviceLabel || 'устройство')} · сервер: ${esc([...new Set(snapshot.recent.map(e=>e.serverUsage?.serverBuild).filter(Boolean))].join(', ') || 'не указан')}</small></header>
-        <div class="cloud-console-summary"><b>${Number(snapshot.totals.ydbConsumedRu || 0).toFixed(0)} RU</b><span>${snapshot.totals.calls} обращений</span><span>${bytes(snapshot.totals.responseBytes)} ответов</span><span>${measure.activeMinutes} минут с обращениями</span></div>
+        <header><h3>Диагностика · последние 24 часа</h3><small>Сбор автоматически · ${esc(snapshot.deviceLabel||'устройство')} · сервер ${esc([...new Set(snapshot.recent.map(e=>e.serverUsage?.serverBuild).filter(Boolean))].join(', ')||'не наблюдался')}</small></header>
+        <div class="cloud-console-summary"><b>${Number(snapshot.totals.ydbConsumedRu||0).toFixed(0)} RU</b><span>${snapshot.totals.calls} обращений</span><span>${bytes(snapshot.totals.responseBytes)} ответов</span><span>${measure.activeMinutes} минут с запросами</span></div>
         <h4>Топ-5 действий по RU</h4>
-        <table><thead><tr><th>Действие</th><th>Вызовы</th><th>RU</th><th>p50 / p95 / max, мс</th></tr></thead><tbody>${top.map(x=>`<tr><td>${esc(x.action)}</td><td>${x.calls}</td><td>${Number(x.ru||0).toFixed(0)}</td><td>${x.latencyMs?.p50 ?? 0} / ${x.latencyMs?.p95 ?? 0} / ${x.latencyMs?.max ?? 0}</td></tr>`).join('') || '<tr><td colspan="4">Пока нет обращений</td></tr>'}</tbody></table>
-        <div class="cloud-console-status">Потери: cloud ${measure.dataLoss?.cloudDropped || 0}, game ${measure.dataLoss?.gameDropped || 0}; сохранено ${measure.dataLoss?.retained || 0}/${measure.dataLoss?.cloudCapacity || 0}</div>
-        <details><summary>Детали для анализа</summary><pre>${esc(JSON.stringify({timeline:measure.timeline,byAction:measure.byAction,battleCosts:measure.battleCosts,pushDecisions:snapshot.pushDecisions},null,2))}</pre></details>
-        <div class="cloud-console-actions"><button type="button" data-cloud-console-export>Скачать полный отчёт</button><button type="button" data-cloud-console-copy>Копировать отчёт</button><button type="button" data-cloud-console-reset>Очистить локальные данные</button></div>
-        <details><summary>Импорт Monium / Yandex</summary><p>Файл читается только после выбора вручную; браузер не имеет доступа к журналам Yandex Cloud без авторизации API.</p><input type="file" accept=".json,.jsonl,.ndjson" data-ydb-import><button type="button" data-ydb-clear>Очистить импорт</button></details>
+        <div class="cloud-console-table-wrap"><table><thead><tr><th>Действие</th><th>Вызовы</th><th>RU</th><th>p50 / p95 / max, мс</th></tr></thead><tbody>${top.map(x=>`<tr><td>${esc(x.action)}</td><td>${x.calls}</td><td>${Number(x.ru||0).toFixed(0)}</td><td>${x.latencyMs?.p50??0} / ${x.latencyMs?.p95??0} / ${x.latencyMs?.max??0}</td></tr>`).join('')||'<tr><td colspan="4">Пока нет обращений</td></tr>'}</tbody></table></div>
+        <small class="cloud-console-loss">Потери событий: cloud ${measure.dataLoss?.cloudDropped||0} · игра ${measure.dataLoss?.gameDropped||0} · сохранено ${measure.dataLoss?.retained||0}/${measure.dataLoss?.cloudCapacity||0}</small>
+        <details><summary>Подробности (таймлайн, игра, режимы, push)</summary><pre>${esc(JSON.stringify({timeline:measure.timeline,byAction:measure.byAction,battleCosts:measure.battleCosts,pushDecisions:snapshot.pushDecisions,gameDiagnostics:game},null,2))}</pre></details>
+        <nav class="cloud-console-actions"><button type="button" data-cloud-console-export>Скачать JSON</button><button type="button" data-cloud-console-copy>Копировать JSON</button><button type="button" data-cloud-console-reset>Сбросить локальную статистику</button></nav>
       </section>`;
     consoleRoot.querySelectorAll('details').forEach((node, index) => { if (openDetails[index] !== undefined) node.open = openDetails[index]; });
   };
 
-  consoleRoot.addEventListener('change', async event => {
-    if (!event.target.matches('[data-ydb-import]')) return;
-    const file = event.target.files?.[0];
-    if (!file) return;
-    if (file.size > 20*1024*1024) { window.NotificationSystem?.error?.('Лимит импорта: 20 МБ'); return; }
-    try {
-      const result=await importYdbServerCosts(await file.text());
-      window.NotificationSystem?.success?.(`Импорт: ${result.accepted}, повторов ${result.duplicates}, прочих ${result.ignored}, вытеснено ${result.dropped}`);
-      render();
-    } catch { window.NotificationSystem?.error?.('Не удалось прочитать JSON/JSONL или сохранить импорт'); }
-  });
   consoleRoot.addEventListener('click', async event => {
-    if(event.target.closest('[data-push-journal]')){const {readPushJournal}=await import('../../core/measurement-diagnostics.js');consoleRoot.querySelector('[data-push-output]').textContent=JSON.stringify(await readPushJournal(),null,2);return;}
-    if (event.target.closest('[data-ydb-clear]')) { clearYdbServerCosts(); render(); return; }
     const filter = event.target.closest('[data-game-filter]');
     if (filter) { gameFilter = filter.dataset.gameFilter; paused = false; render(); return; }
     if (event.target.closest('[data-game-pause]')) { paused = !paused; event.target.textContent = paused ? 'Продолжить' : 'Пауза'; if (!paused) render(); return; }
