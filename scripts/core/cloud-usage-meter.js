@@ -732,9 +732,13 @@ const classifyDiagnosticChannel = row => {
   if(/^(?:listen_|logical_listen|playback_|favorite_|music_)/.test(action))return {area:'music',channel:'music.playback'};
   if(/^friends_(?:chat|direct)/.test(stage))return {area:'chat',channel:'chat.general'};
   if(/^friends_(?:voice|call)/.test(stage))return {area:'voice',channel:'voice.direct'};
+  if(/^rpc_(?:send|result|queue)$/.test(stage)&&/^game_/.test(action))return {area:'game',channel:'game.network'};
+  if(['game_host','game_network'].includes(String(row?.source||''))||String(row?.stage||'').startsWith('host_'))return {area:'game',channel:'game.network'};
+  if(/^(?:friend|presence_|nearby_friend)/.test(action)||/^invite_/.test(action))return {area:'social_other',channel:'social.other'};
+  if(/^(?:diagnostic_|cloud_usage_|measurement_)/.test(action))return {area:'platform',channel:'platform.diagnostics'};
   return {area:'unclassified',channel:'unclassified'};
 };
-const diagnosticAreaSummary = (rows, friendsEvents=[]) => {
+const diagnosticAreaSummary = (rows, friendsEvents=[], gameEvents=[]) => {
   const data=new Map();
   const add=(key,kind,item)=>{
     let x=data.get(key);if(!x){x={area:kind.area,channel:kind.channel,requestCount:0,queryCount:0,serverRu:0,errors:0,latencyMs:[],localEvents:0,unclassified:kind.area==='unclassified'};data.set(key,x);}
@@ -743,6 +747,7 @@ const diagnosticAreaSummary = (rows, friendsEvents=[]) => {
   };
   for(const row of rows){const kind=classifyDiagnosticChannel(row);add(`${kind.area}:${kind.channel}`,kind,row);}
   for(const row of friendsEvents){const kind=classifyDiagnosticChannel(row);add(`${kind.area}:${kind.channel}`,kind,{...row,local:true});}
+  for(const row of gameEvents){const kind=classifyDiagnosticChannel(row);add(`${kind.area}:${kind.channel}`,kind,{...row,local:true});}
   return [...data.values()].map(x=>{const vals=x.latencyMs.sort((a,b)=>a-b);const percentile=p=>vals.length?vals[Math.min(vals.length-1,Math.ceil(vals.length*p)-1)]:0;return{...x,p50Ms:percentile(.5),p95Ms:percentile(.95),latencyMs:undefined};}).sort((a,b)=>a.area.localeCompare(b.area)||a.channel.localeCompare(b.channel));
 };
 const usageCategories = rows => {
@@ -785,7 +790,7 @@ export const getCloudUsageSnapshot = () => {
     measurement: diagnosticSummary(events,getBattleJournal(),{cloudDropped:state.droppedEvents,cloudCapacity:MAX_EVENTS,retained:events.length,gameDropped:getGameDiagnostics().dropped,gameCapacity:600,persistenceErrors:state.persistenceErrors}),
     rows,
     categories:usageCategories(rows),
-    diagnosticAreas:diagnosticAreaSummary(rows,getFriendsDiagnostics().events||[]),
+    diagnosticAreas:diagnosticAreaSummary(rows,getFriendsDiagnostics().events||[],getGameDiagnostics().events||[]),
     importedServerCosts:getYdbServerCosts(),
     suppressedRows,
     recent: events,
