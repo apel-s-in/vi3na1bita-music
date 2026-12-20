@@ -756,7 +756,7 @@ export const getCloudUsageSnapshot = () => {
     observedUntilAt,
     observedWindowMs: Math.max(0,observedUntilAt-observedFromAt),
     updatedAt: state.updatedAt,
-    measurement: diagnosticSummary(events,getBattleJournal(),{cloudDropped:state.droppedEvents,cloudCapacity:MAX_EVENTS,retained:events.length,gameDropped,gameCapacity:600,persistenceErrors:state.persistenceErrors}),
+    measurement: diagnosticSummary(events,getBattleJournal(),{cloudDropped:state.droppedEvents,cloudCapacity:MAX_EVENTS,retained:events.length,gameDropped:getGameDiagnostics().dropped,gameCapacity:600,persistenceErrors:state.persistenceErrors}),
     rows,
     categories:usageCategories(rows),
     importedServerCosts:getYdbServerCosts(),
