@@ -102,7 +102,7 @@ F всегда относится к playing-context, а не к просто о
 Проект делается и обслуживается средствами https://github.com/ (GitHub Pages + GitHub Actions).
 
 СТРУКТУРА ПРОЕКТА (компактная):
-[/] .gitignore, albums.json, generate-context.js, index.html, manifest.json, oauth-callback.html, P2P-BROWSER-RESULTS.json, P2P-EXPERIMENT-README.md, P2P-SHA256SUMS.json, P2P-UNIT-RESULTS.txt, service-worker.js
+[/] .gitignore, albums.json, cloud-usage-meter.js, generate-context.js, index.html, manifest.json, oauth-callback.html, P2P-BROWSER-RESULTS.json, P2P-EXPERIMENT-README.md, P2P-SHA256SUMS.json, P2P-UNIT-RESULTS.txt, service-worker.js
 [/.git/] (пусто)
 [/.github/workflows/] deploy.yml, e2e.yml, generate-context.yml, generate-listen-catalog.yml, generate-lyrics-index.yml, generate-track-profiles-index.yml, probe-ydb-sdk.yml, release-version.yml, validate.yml
 [/.meta/] (пусто)
