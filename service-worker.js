@@ -1,6 +1,6 @@
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
-const SW_VERSION = '9.6.38';
-const SW_CACHE_REVISION = 'p2p-recovery-2-private-invites-1-chat-push-2';
+const SW_VERSION = '9.6.39';
+const SW_CACHE_REVISION = 'p2p-recovery-2-private-invites-1-foreground-push-3';
 const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-2-cost2`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 let isAirplaneMode = false;
 
@@ -277,6 +277,11 @@ self.addEventListener('push', e => {
       createdAt: Number(data.createdAt || Date.now())
     };
     const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    // System notifications are offline-only. A visible app window owns foreground delivery.
+    if (clientsList.some(client => client.visibilityState === 'visible')) {
+      clientsList.filter(client => client.visibilityState === 'visible').forEach(client => client.postMessage(message));
+      return;
+    }
     if (kind === 'GAME_INVITE_V2' || kind === 'CHAT_MESSAGE') {
       const visible = clientsList.filter(client => client.visibilityState === 'visible');
       const delivered = await Promise.all(visible.map(client => new Promise(resolve => {
