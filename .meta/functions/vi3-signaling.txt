@@ -602,6 +602,7 @@ function attachUsage(body) {
     maxQueryDurationMs: context.maxQueryDurationMs || 0,
     failureSource: context.failureSource || '',
     queryCount: context.queryCount,
+    serverBuild:safe(process.env.DIAGNOSTICS_BUILD || 'diagnostics-v4'),
     syncBuild:'cost2', headsEnabled:CFG.chatHeadEnabled,
     notModified:body.notModified===true,
     emptyPoll:body.ok===true && [body.items,body.messages,body.invites].some(x=>Array.isArray(x)&&!x.length),
