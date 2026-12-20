@@ -719,6 +719,32 @@ export const classifyCloudUsage = row => {
   if(a==='RESOURCE'||row.service==='object_storage')return 'resources';
   return 'other';
 };
+const classifyDiagnosticChannel = row => {
+  const action=String(row?.action||'');
+  const stage=String(row?.stage||'');
+  if(/^voice_(?:call_|history|log)/.test(action))return {area:'voice',channel:'voice.direct'};
+  if(/^chat_peer_(?:register|signal_)/.test(action))return {area:'chat',channel:'chat.p2p_signaling'};
+  if(/^chat_(?:poll|send|update|delete|delivery|read|settings|clear|purge|message)/.test(action))return {area:'chat',channel:'chat.general'};
+  if(/^(?:push_|webpush_)/.test(action)||/^(?:push_|sw_push)/.test(stage))return {area:'chat',channel:'chat.push'};
+  if(/^game_chat_/.test(action)||/^(?:game_chat|chat_game)_/.test(stage))return {area:'chat',channel:'chat.game'};
+  if(/^(?:game_|room_|signal_|ranked_|lan_|nearby_game|leaderboard_)/.test(action))return {area:'game',channel:'game.network'};
+  if(/^(?:achievement_|loyalty_)/.test(action))return {area:'achievements',channel:'achievements.rewards'};
+  if(/^(?:listen_|logical_listen|playback_|favorite_|music_)/.test(action))return {area:'music',channel:'music.playback'};
+  if(/^friends_(?:chat|direct)/.test(stage))return {area:'chat',channel:'chat.general'};
+  if(/^friends_(?:voice|call)/.test(stage))return {area:'voice',channel:'voice.direct'};
+  return {area:'unclassified',channel:'unclassified'};
+};
+const diagnosticAreaSummary = (rows, friendsEvents=[]) => {
+  const data=new Map();
+  const add=(key,kind,item)=>{
+    let x=data.get(key);if(!x){x={area:kind.area,channel:kind.channel,requestCount:0,queryCount:0,serverRu:0,errors:0,latencyMs:[],localEvents:0,unclassified:kind.area==='unclassified'};data.set(key,x);}
+    if(item.local){x.localEvents++;if(item.durationMs>0)x.latencyMs.push(item.durationMs);if(item.outcome==='error'||item.outcome==='timeout')x.errors++;}
+    else {x.requestCount+=number(item.calls);x.queryCount+=number(item.queryCount);x.serverRu+=number(item.ydbConsumedRu);x.errors+=number(item.errors);if(item.sync?.latency?.length)x.latencyMs.push(...item.sync.latency);}
+  };
+  for(const row of rows){const kind=classifyDiagnosticChannel(row);add(`${kind.area}:${kind.channel}`,kind,row);}
+  for(const row of friendsEvents){const kind=classifyDiagnosticChannel(row);add(`${kind.area}:${kind.channel}`,kind,{...row,local:true});}
+  return [...data.values()].map(x=>{const vals=x.latencyMs.sort((a,b)=>a-b);const percentile=p=>vals.length?vals[Math.min(vals.length-1,Math.ceil(vals.length*p)-1)]:0;return{...x,p50Ms:percentile(.5),p95Ms:percentile(.95),latencyMs:undefined};}).sort((a,b)=>a.area.localeCompare(b.area)||a.channel.localeCompare(b.channel));
+};
 const usageCategories = rows => {
   const groups=Object.entries(USAGE_GROUPS).map(([id,label])=>({id,label,calls:0,queryCount:0,errors:0,observedCostRub:0,projected10000Rub:0,actions:[]}));
   for(const row of rows){const g=groups.find(g=>g.id===classifyCloudUsage(row));g.calls+=number(row.calls);g.queryCount+=number(row.queryCount);g.errors+=number(row.errors);
@@ -759,6 +785,7 @@ export const getCloudUsageSnapshot = () => {
     measurement: diagnosticSummary(events,getBattleJournal(),{cloudDropped:state.droppedEvents,cloudCapacity:MAX_EVENTS,retained:events.length,gameDropped:getGameDiagnostics().dropped,gameCapacity:600,persistenceErrors:state.persistenceErrors}),
     rows,
     categories:usageCategories(rows),
+    diagnosticAreas:diagnosticAreaSummary(rows,getFriendsDiagnostics().events||[]),
     importedServerCosts:getYdbServerCosts(),
     suppressedRows,
     recent: events,
@@ -1058,6 +1085,7 @@ export const initCloudNetworkObserver = () => {
 };
 
 window.CloudUsageMeter = {
+  classifyDiagnosticChannel,
   recordGameDiagnostic,
   getGameDiagnostics,
   getSnapshot: getCloudUsageSnapshot,
