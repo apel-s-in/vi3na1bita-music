@@ -585,11 +585,12 @@ export const recordSuppressedCloudAttempt = ({ action = '', reason = 'client_gua
   });
 
 function rpcMode(action,body){
-  if(!['game_draft','signal_send','chat_poll','push_poll','game_invite_list_v2'].includes(action))return '';
+  if(!['game_draft','signal_send','chat_poll','chat_sync','push_poll','game_invite_list_v2'].includes(action))return '';
   try{
     const data=JSON.parse(body);
     if(action==='game_draft')return data.write?'draft_write':data.recoveryInfo?'recovery':'draft_read';
     if(action==='signal_send')return ['offer','answer','ice'].includes(data.type)?data.type:'';
+    if(action==='chat_sync')return data.snapshot?'full':(data.cursor?'revision':'initial');
     return data.forceFull?'full':(data.knownRev||data.knownMsgRev||data.revision)?'revision':'initial';
   }catch{return '';}
 }
