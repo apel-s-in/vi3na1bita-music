@@ -38,7 +38,7 @@ const readRu = metadata => {
     return text.trim() && finite(text) ? Number(text) : null;
   } catch { return null; }
 };
-async function executeMeasured({ session, sdk, sql, params, state, collectStats = false }) {
+async function executeMeasured({ session, sdk, sql, params, state, collectStats = false, txControl = undefined }) {
   const id = fingerprint(sql);
   let row = state.entries.get(id);
   if (!row && state.entries.size < 32) {
@@ -66,7 +66,7 @@ async function executeMeasured({ session, sdk, sql, params, state, collectStats 
   const started = Date.now();
   try {
     // Leave AUTO_TX, idempotency, session retries and SQL unchanged.
-    const result = await session.executeQuery(sql, params, undefined, settings);
+    const result = await session.executeQuery(sql, params, txControl, settings);
     if (collectStats && row) {
       try {
         for (const phase of result?.queryStats?.queryPhases || []) {

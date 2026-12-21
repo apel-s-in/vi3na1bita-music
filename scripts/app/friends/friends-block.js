@@ -4,7 +4,7 @@ import { requestSocialAction, getSocialServerBackoffState, getSocialSession, inv
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.46';
+const FRIENDS_BUILD = '9.6.48';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-rev1`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-rev1`;
 let _socialSessionRetryAt = 0;
@@ -238,6 +238,8 @@ const isStaleSessionPush = push => {
   return false;
 };
 const shownGameInvites = new Set();
+const shownChatPushes = new Set();
+const chatNameCache = new Map();
 const inviteSeen=new Map();
 let directInviteLock = '';
 const directInviteIntents = new Map();
@@ -357,16 +359,28 @@ const handlePushes = async items => {
     if (isStaleSessionPush(push)) continue;
     if (push.kind === 'GAME_INVITE_V2') { await showPrivateInvitePush(push); continue; }
     if (push.kind === 'CHAT_MESSAGE') {
-      if(!D.hidden && _core?.wakeChat(push.fromFriendId,200))continue;
-      let name = 'Друг';
-      try {
-        const prof = await _core.getProfile(push.fromFriendId);
-        if (prof?.displayName) name = prof.displayName;
-      } catch {}
+      // Open dialog: wake the sync immediately (polling is already running while the chat is visible).
+      if(!D.hidden && _core?.wakeChat(push.fromFriendId,0))continue;
+      const pushKey = push.pushId || push.msgId || `${push.fromFriendId}:${push.createdAt || 0}`;
+      if(shownChatPushes.has(pushKey))continue;
+      shownChatPushes.add(pushKey);
+      if(shownChatPushes.size>200)shownChatPushes.delete(shownChatPushes.values().next().value);
+      const cachedName = chatNameCache.get(push.fromFriendId) || '';
+      const name = cachedName || 'Друг';
       addUnread(push.fromFriendId, { name, text: 'Новое сообщение' });
+      // Show the incoming dialog immediately; the profile name is filled in right after.
       showMailOverlay({ friendId: push.fromFriendId, name });
-      await _core.markChatDelivered?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
-      W.NotificationSystem?.info?.(`💬 ${name}: новое сообщение`, 5000);
+      void _core.markChatDelivered?.({ friendId: push.fromFriendId, msgId: push.msgId }).catch(() => null);
+      if(!cachedName){
+        void _core.getProfile(push.fromFriendId).then(prof=>{
+          const resolved = prof?.displayName || '';
+          if(!resolved)return;
+          chatNameCache.set(push.fromFriendId, resolved);
+          addUnread(push.fromFriendId, { name: resolved, text: 'Новое сообщение' });
+          const card = D.getElementById('vf-mail-ov');
+          if(card){ const el = card.querySelector('.vf-mail-from'); if(el) el.textContent = resolved; }
+        }).catch(()=>null);
+      }
       continue;
     }
     if (push.kind === 'VOICE_CALL') {
