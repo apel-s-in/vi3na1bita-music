@@ -21,6 +21,16 @@ jobs:
       - {name: Checkout War Hearts repository, uses: actions/checkout@v5, with: {repository: apel-s-in/vi3na1bita_war_hearts, ref: main, path: war_hearts, fetch-depth: 0, token: "${{ secrets.CROSS_REPO_RELEASE_TOKEN }}"}}
       - {name: Setup Node.js, uses: actions/setup-node@v5, with: {node-version: "24"}}
 
+      - name: Preflight Game Center build
+        run: |
+          # Релиз не должен «освящать» чужой app.js: ES-модуль War Hearts вместо классической «Башни» останавливает всё.
+          if grep -qE '^[[:space:]]*(import|export)[[:space:]({]' games/src/app.js; then
+            echo "Game Center src/app.js contains ES module syntax (War Hearts build) — release blocked."
+            exit 2
+          fi
+          grep -q "window.__GC_CAPABILITY_TOKEN" games/src/app.js
+          grep -q "getGameCapability(gameId)" games/src/app.js
+
       - name: Synchronize release version
         run: node music/scripts/ci/sync-version.mjs --music-root=music --friends-root=friends --games-root=games --war-hearts-root=war_hearts --version="$RELEASE_VERSION"
 
