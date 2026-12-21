@@ -113,7 +113,13 @@ const updateFriends = () => {
   replaceOne(friendsFile('friends-ui.js'), /\.\/chat-text-ui\.js\?v=[^"']+/g, `./chat-text-ui.js?v=${friendsBuild}`, 'Friends chat UI');
   replaceOne(friendsFile('friends-ui.js'), /\.\/voice-call-ui\.js\?v=[^"']+/g, `./voice-call-ui.js?v=${friendsBuild}`, 'Friends voice UI');
 };
+const assertGamesTowerApp = source => {
+  if (/^[ \t]*(?:import|export)[ \t]*[({]/m.test(source) || !source.includes('getGameCapability(gameId)')) {
+    fail('Game Center src/app.js не является сборкой «Башни»: найден ES-модуль или нет getGameCapability(gameId) — похоже, туда загружен app.js от War Hearts. Восстановите src/app.js «Башни» перед релизом.');
+  }
+};
 const updateGames = () => {
+  assertGamesTowerApp(read(gamesFile('src/app.js')));
   replaceOne(gamesFile('common/friends-embed.js'), /Friends\/embedded-rpc-contract\.js\?v=[^"']+/g, `Friends/embedded-rpc-contract.js?v=${friendsBuild}`, 'Games embedded Friends RPC contract');
   replaceOne(gamesFile('common/friends-embed.js'), /const DEFAULT_BUILD = '[^']+';/g, `const DEFAULT_BUILD = '${friendsBuild}';`, 'Games default Friends build');
   replaceOne(gamesFile('src/app.js'), /common\/friends-embed\.js\?v=[^"']+/g, `common/friends-embed.js?v=${gamesBuild}`, 'Games Friends embed module');
