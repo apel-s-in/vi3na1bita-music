@@ -3148,6 +3148,138 @@ async function getChatRoomState(room) {
   const data = payload(row);
   return { purgeBefore: num(data.purgeBefore), purgeId: safe(data.purgeId), purgedBy: sanitizeId(data.purgedBy), updatedAt: num(data.updatedAt) };
 }
+// ---- chat_sync: change log + cursor (1:1 personal dialogs only) ----
+const CHAT_CHANGE_TTL_MS = 31 * 24 * 60 * 60 * 1000;
+const chatChangePk = (room, at, tag) => `chatChange:${room}:${String(at).padStart(13, '0')}_${tag}`;
+const chatChangePrefix = room => `chatChange:${room}:`;
+const chatHeadRow = (pk, type, owner, expiresAt, seq) => ({ pk, type, owner, expiresAt: expiresAt || now() + 45 * 24 * 60 * 60 * 1000, data: { rev: rid('rev'), updatedAt: now(), seq: seq || '' } });
+const isTxConflictError = error => /Transaction locks invalidated|Transaction not found|Aborted \(|Conflict|RESOURCE_EXHAUSTED|Overloaded/i.test(String(error?.message || ''));
+async function kvWriteTx(ops) {
+  const list = (Array.isArray(ops) ? ops : []).filter(op => op && op.pk);
+  if (!list.length) return;
+  const driver = await getYdb();
+  let lastError = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      await driver.tableClient.withSession(async session => {
+        const usage = currentUsage();
+        const state = usage ? (usage.ydbCost ||= createCostState()) : createCostState();
+        const decls = [];
+        const tuples = [];
+        const params = {};
+        list.forEach((op, i) => {
+          decls.push(`DECLARE $pk${i} AS Utf8; DECLARE $ty${i} AS Utf8; DECLARE $ow${i} AS Utf8; DECLARE $up${i} AS Uint64; DECLARE $ex${i} AS Uint64; DECLARE $pl${i} AS Utf8;`);
+          tuples.push(`($pk${i}, $ty${i}, $ow${i}, $up${i}, IF($ex${i} = 0, NULL, DateTime::FromMilliseconds($ex${i})), $pl${i})`);
+          params[`$pk${i}`] = tvUtf8(op.pk);
+          params[`$ty${i}`] = tvUtf8(op.type || '');
+          params[`$ow${i}`] = tvUtf8(op.owner || '');
+          params[`$up${i}`] = tvUint64(now());
+          params[`$ex${i}`] = tvUint64(num(op.expiresAt));
+          params[`$pl${i}`] = tvUtf8(JSON.stringify(op.data || {}));
+        });
+        const sql = `${decls.join('\n')}\nUPSERT INTO ${TABLE} (pk, type, owner, updated_at, expires_at, payload_json) VALUES ${tuples.join(',\n')};`;
+        const started = now();
+        const meta = await session.beginTransaction({ serializableReadWrite: {} });
+        const txId = meta?.id || meta?.txId;
+        if (!txId) throw new Error('tx_begin_failed');
+        try {
+          await executeMeasured({ session, sdk: ydbMod, sql, params, state, txControl: { txId, commitTx: true } });
+        } catch (error) {
+          try { await session.rollbackTransaction({ txId }); } catch {}
+          throw error;
+        } finally {
+          if (usage) { usage.queryCount++; usage.queryDurationMs = (usage.queryDurationMs || 0) + Math.max(0, now() - started); }
+        }
+      });
+      return;
+    } catch (error) {
+      lastError = error;
+      if (!isTxConflictError(error) || attempt === 3) throw error;
+      await new Promise(resolve => setTimeout(resolve, 30 + Math.floor(Math.random() * 70)));
+    }
+  }
+  throw lastError;
+}
+async function chatDelta(room, cursor, limit = 200) {
+  const res = await query(
+    `DECLARE $from AS Utf8;
+     DECLARE $to AS Utf8;
+     DECLARE $lim AS Uint64;
+     SELECT pk, payload_json FROM ${TABLE}
+     WHERE pk > $from AND pk < $to
+     ORDER BY pk
+     LIMIT $lim;`,
+    { $from: tvUtf8(cursor), $to: tvUtf8(`${chatChangePrefix(room)}\uffff`), $lim: tvUint64(limit) }
+  );
+  const changes = rowsOf(res).map(row => ({ pk: safe(row.pk), ...payload(row) })).filter(item => item.room === room);
+  const cursorOut = changes.length ? changes[changes.length - 1].pk : cursor;
+  const more = changes.length >= limit;
+  const msgPks = [...new Set(changes.filter(c => c.kind === 'message' && c.chatPk).map(c => c.chatPk))];
+  const msgBatch = msgPks.length ? await kvGetBatch(msgPks) : new Map();
+  const messages = new Map();
+  for (const pk of msgPks) {
+    const m = payload(msgBatch.get(pk));
+    if (m?.msgId && num(m.cryptoVersion) === 2) messages.set(m.msgId, m);
+  }
+  const receiptIds = [...new Set([...messages.keys(), ...changes.filter(c => c.kind === 'receipt').flatMap(c => Array.isArray(c.msgIds) ? c.msgIds : [c.msgId]).filter(Boolean)])];
+  const receiptKeys = receiptIds.map(id => `chatReceipt:${room}:${id}`);
+  const receiptBatch = receiptKeys.length ? await kvGetBatch(receiptKeys) : new Map();
+  const receiptOf = id => payload(receiptBatch.get(`chatReceipt:${room}:${id}`));
+  const items = [...messages.values()].sort((a, b) => num(a.createdAt) - num(b.createdAt)).map(m => publicChatMessage(m, receiptOf(m.msgId)));
+  const receipts = receiptIds.filter(id => !messages.has(id)).map(id => {
+    const r = receiptOf(id);
+    return r?.msgId === id ? { msgId: id, deliveredAt: num(r.deliveredAt), readAt: num(r.readAt), updatedAt: num(r.updatedAt) } : null;
+  }).filter(Boolean);
+  return { cursor: cursorOut, more, items, receipts };
+}
+async function chatSnapshotState(room, prefData, roomData) {
+  const rows = await kvPrefix(`chat:${room}:`, 80, true);
+  const receipts = await kvGetBatch(rows.map(row => `chatReceipt:${room}:${payload(row).msgId}`));
+  const receipt = m => payload(receipts.get(`chatReceipt:${room}:${m.msgId}`));
+  const retentionDays = normalizeRetentionDays(prefData.retentionDays);
+  const cutoff = Math.max(num(prefData.clearedBefore), num(roomData.purgeBefore), now() - retentionDays * 24 * 60 * 60 * 1000);
+  const items = rows.map(payload)
+    .filter(m => num(m.cryptoVersion) === 2 && num(m.createdAt) >= cutoff)
+    .sort((a, b) => num(a.createdAt) - num(b.createdAt))
+    .slice(-80)
+    .map(m => publicChatMessage(m, receipt(m)));
+  const latest = await kvPrefix(chatChangePrefix(room), 1, true);
+  return { items, receipts: [], retentionDays, cutoff, cursor: latest.length ? safe(latest[0].pk) : '' };
+}
+async function actionChatSync(event, body) {
+  const { playerId, room, related: rows } = await requireFriendContext(event, body, { poll: true });
+  const prefData = payload(rows.get(`chatPref:${room}:${playerId}`));
+  const roomData = payload(rows.get(`chatRoom:${room}`));
+  const msgHead = payload(rows.get(`chatMsgHead:${room}`));
+  const rcptHead = payload(rows.get(`chatReceiptHead:${room}`));
+  const prefHead = payload(rows.get(`chatPrefHead:${room}:${playerId}`));
+  const heads = { msgRev: safe(msgHead.rev), rcptRev: safe(rcptHead.rev), prefRev: safe(prefHead.rev) };
+  const retentionDays = normalizeRetentionDays(prefData.retentionDays);
+  const cutoff = Math.max(num(prefData.clearedBefore), num(roomData.purgeBefore), now() - retentionDays * 24 * 60 * 60 * 1000);
+  const base = { ok: true, ...heads, retentionDays, cutoff, serverNow: now() };
+  const cursorIn = safe(body.cursor).slice(0, 240);
+  const cursorValid = cursorIn.startsWith(chatChangePrefix(room));
+  const sameHeads = heads.msgRev === safe(body.knownMsgRev) && heads.rcptRev === safe(body.knownRcptRev) && heads.prefRev === safe(body.knownPrefRev);
+  if (body.forceFull !== true && body.snapshot !== true && cursorValid && sameHeads) {
+    return { ...base, notModified: true, snapshot: false, items: [], receipts: [] };
+  }
+  if (body.forceFull === true || body.snapshot === true || !cursorValid) {
+    const snap = await chatSnapshotState(room, prefData, roomData);
+    return { ...base, ...snap, snapshot: true, notModified: false };
+  }
+  const delta = await chatDelta(room, cursorIn);
+  if (!delta.items.length && !delta.receipts.length && !delta.more) {
+    // Heads changed but the change log has nothing new after the cursor: never skip silently.
+    const prefChanged = safe(body.knownPrefRev) !== heads.prefRev;
+    const lastSeq = [safe(msgHead.seq), safe(rcptHead.seq)].filter(Boolean).sort().pop() || '';
+    if (prefChanged || (lastSeq && lastSeq !== cursorIn)) {
+      const snap = await chatSnapshotState(room, prefData, roomData);
+      return { ...base, ...snap, snapshot: true, notModified: false };
+    }
+    return { ...base, notModified: true, snapshot: false, items: [], receipts: [] };
+  }
+  return { ...base, notModified: false, snapshot: false, cursor: delta.cursor, more: delta.more, items: delta.items, receipts: delta.receipts };
+}
 async function setChatPurgeBarrier(room, playerId) {
   const at = now();
   const state = { purgeBefore: at, purgeId: rid('purge'), purgedBy: playerId, updatedAt: at };
@@ -3450,21 +3582,24 @@ async function actionChatSendV2(event, body) {
   const msg = { msgId, clientMsgId, room, fromFriendId: playerId, toFriendId, cryptoVersion: 2, crypto: cryptoPack, revision: 1, createdAt, updatedAt: createdAt, deletedAt: 0 };
   const chatPk = `chat:${room}:${String(createdAt).padStart(13, '0')}:${msgId}`;
   const chatExpiresAt = createdAt + 30 * 24 * 60 * 60 * 1000;
-  await Promise.all([
-    kvPut({ pk: chatPk, type: 'chat', owner: room, expiresAt: chatExpiresAt, data: msg }),
-    kvPut({ pk: `chatById:${room}:${msgId}`, type: 'chatById', owner: room, expiresAt: chatExpiresAt, data: { room, msgId, chatPk, clientMsgId, createdAt } }),
-    kvPut({ pk: `chatClient:${room}:${playerId}:${clientMsgId}`, type: 'chatClient', owner: playerId, expiresAt: chatExpiresAt, data: { room, msgId, chatPk, clientMsgId, createdAt } })
-  ]);
   const roomState = await getChatRoomState(room);
   if (roomState.purgeBefore >= createdAt) {
-    await Promise.all([kvDelete(chatPk).catch(() => null), kvDelete(`chatById:${room}:${msgId}`).catch(() => null), kvDelete(`chatClient:${room}:${playerId}:${clientMsgId}`).catch(() => null)]);
     return { ok: false, reason: 'chat_purged_during_send', retryable: true };
   }
-  if (CFG.chatHeadEnabled) await bumpChatMessageHead(room);
   const pushId = rid('push');
   const expiresAt = createdAt + 7 * 24 * 60 * 60 * 1000;
-  await kvPut({ pk: `push:${toFriendId}:${String(createdAt).padStart(13, '0')}_${pushId}`, type: 'push', owner: toFriendId, expiresAt, data: { pushId, msgId, fromFriendId: playerId, kind: 'CHAT_MESSAGE', cryptoVersion: 2, createdAt, expiresAt } });
-  if (CFG.chatHeadEnabled) await bumpInboxHead(toFriendId);
+  const changeAt = now();
+  const changePk = chatChangePk(room, changeAt, `m_${msgId}`);
+  // Message, idempotency index, change event, revision heads and inbox push commit together.
+  await kvWriteTx([
+    { pk: chatPk, type: 'chat', owner: room, expiresAt: chatExpiresAt, data: msg },
+    { pk: `chatById:${room}:${msgId}`, type: 'chatById', owner: room, expiresAt: chatExpiresAt, data: { room, msgId, chatPk, clientMsgId, createdAt } },
+    { pk: `chatClient:${room}:${playerId}:${clientMsgId}`, type: 'chatClient', owner: playerId, expiresAt: chatExpiresAt, data: { room, msgId, chatPk, clientMsgId, createdAt } },
+    { pk: changePk, type: 'chatChange', owner: room, expiresAt: createdAt + CHAT_CHANGE_TTL_MS, data: { room, at: changeAt, kind: 'message', msgId, chatPk } },
+    chatHeadRow(`chatMsgHead:${room}`, 'chatMsgHead', room, 0, changePk),
+    { pk: `push:${toFriendId}:${String(createdAt).padStart(13, '0')}_${pushId}`, type: 'push', owner: toFriendId, expiresAt, data: { pushId, msgId, fromFriendId: playerId, kind: 'CHAT_MESSAGE', cryptoVersion: 2, createdAt, expiresAt } },
+    chatHeadRow(`inboxHead:${toFriendId}`, 'inboxHead', toFriendId, now() + 8 * 24 * 60 * 60 * 1000, changePk)
+  ]);
   const profile = payload(await kvGet(`profile:${playerId}`));
   const fromName = safe(profile.displayName || body.displayName || 'Друг').slice(0, 80);
   const webPush = await sendSystemWebPush({ toPlayerId: toFriendId, title: `💬 ${fromName}`, body: 'Новое сообщение', url: `./?openFriends=1&chatWith=${encodeURIComponent(playerId)}`, tag: `chat-${room}`, requireInteraction: true, kind: 'CHAT_MESSAGE', fromFriendId: playerId, msgId });
@@ -3481,7 +3616,7 @@ async function actionChatSettingsSet(event, body) {
   const retentionDays = normalizeRetentionDays(body.retentionDays);
   const settings = { ...old, retentionDays, updatedAt: now() };
   await kvPut({ pk: `chatPref:${room}:${playerId}`, type: 'chatPref', owner: playerId, data: settings });
-  if (CFG.chatHeadEnabled) await bumpChatPreferenceHead(room,playerId);
+  await bumpChatPreferenceHead(room,playerId);
   return { ok: true, settings };
 }
 async function actionChatPoll(event, body) {
@@ -3524,7 +3659,7 @@ async function actionChatClear(event, body) {
   const old = await getChatPreference(room, playerId);
   const clearedBefore = now();
   await kvPut({ pk: `chatPref:${room}:${playerId}`, type: 'chatPref', owner: playerId, data: { ...old, clearedBefore, updatedAt: clearedBefore } });
-  if (CFG.chatHeadEnabled) await bumpChatPreferenceHead(room,playerId);
+  await bumpChatPreferenceHead(room,playerId);
   return { ok: true, scope: 'self', clearedBefore };
 }
 async function actionChatPurgeBoth(event, body) {
@@ -3535,7 +3670,7 @@ async function actionChatPurgeBoth(event, body) {
     kvPut({ pk: `chatPref:${room}:${friendId}`, type: 'chatPref', owner: friendId, data: { retentionDays: 30, clearedBefore: barrier.purgeBefore, updatedAt: barrier.purgeBefore } })
   ]);
   const deleted = await deleteChatRowsThrough(room, barrier.purgeBefore);
-  if (CFG.chatHeadEnabled) await Promise.all([bumpChatMessageHead(room),bumpChatReceiptHead(room)]);
+  await Promise.all([bumpChatMessageHead(room), bumpChatReceiptHead(room), bumpChatPreferenceHead(room, playerId), bumpChatPreferenceHead(room, friendId)]);
   return { ok: true, scope: 'both', deleted, purgeId: barrier.purgeId, purgedAt: barrier.purgeBefore };
 }
 async function actionChatReceipt(event, body, receiptKind) {
@@ -3548,6 +3683,7 @@ async function actionChatReceipt(event, body, receiptKind) {
     .filter(x=>x.chatPk?.startsWith(`chat:${room}:`) && !payload(x.row)[receiptKind==='read'?'readAt':'deliveredAt']);
   const messages=await kvGetBatch(pending.map(x=>x.chatPk));
   let updated=0;
+  const updatedIds=[];
   const at=now();
   try {
     for(const {msgId,pk,row,chatPk} of pending){
@@ -3559,9 +3695,19 @@ async function actionChatReceipt(event, body, receiptKind) {
       const args={pk,type:'chatReceipt',owner:playerId,expiresAt:num(m.createdAt)+2592000000,data};
       if(row){if(!await kvCompareAndPut({...args,row})) throw new Error('chat_receipt_conflict');}
       else await kvInsert(args);
+      updatedIds.push(msgId);
       updated++;
     }
-  } finally { if(updated && CFG.chatHeadEnabled) await bumpChatReceiptHead(room); }
+  } finally {
+    if (updated) {
+      const changeAt = now();
+      const changePk = chatChangePk(room, changeAt, `r_${rid('rcpt')}`);
+      await kvWriteTx([
+        { pk: changePk, type: 'chatChange', owner: room, expiresAt: changeAt + CHAT_CHANGE_TTL_MS, data: { room, at: changeAt, kind: 'receipt', msgIds: updatedIds } },
+        chatHeadRow(`chatReceiptHead:${room}`, 'chatReceiptHead', room, 0, changePk)
+      ]);
+    }
+  }
   return {ok:true,updated,at};
 }
 async function actionChatDelivered(event, body) {
@@ -3588,7 +3734,11 @@ async function actionChatUpdateV2(event, body) {
     error.httpStatus = 409;
     throw error;
   }
-  if (CFG.chatHeadEnabled) await bumpChatMessageHead(room);
+  const changePk = chatChangePk(room, now(), `m_${msg.msgId}_${msg.revision}`);
+  await kvWriteTx([
+    { pk: changePk, type: 'chatChange', owner: room, expiresAt: num(msg.createdAt) + CHAT_CHANGE_TTL_MS, data: { room, at: now(), kind: 'message', msgId: msg.msgId, chatPk: row.pk } },
+    chatHeadRow(`chatMsgHead:${room}`, 'chatMsgHead', room, 0, changePk)
+  ]);
   return { ok: true, updated: 1, cryptoVersion: 2, revision: msg.revision, at: msg.updatedAt };
 }
 async function actionChatDeleteV2(event, body) {
@@ -3612,7 +3762,11 @@ async function actionChatDeleteV2(event, body) {
     error.httpStatus = 409;
     throw error;
   }
-  if (CFG.chatHeadEnabled) await bumpChatMessageHead(room);
+  const changePk = chatChangePk(room, now(), `m_${msg.msgId}_${msg.revision}`);
+  await kvWriteTx([
+    { pk: changePk, type: 'chatChange', owner: room, expiresAt: num(msg.createdAt) + CHAT_CHANGE_TTL_MS, data: { room, at: now(), kind: 'message', msgId: msg.msgId, chatPk: row.pk } },
+    chatHeadRow(`chatMsgHead:${room}`, 'chatMsgHead', room, 0, changePk)
+  ]);
   return { ok: true, deleted: 1, tombstone: true, revision: msg.revision, cryptoVersion: 2, at: msg.deletedAt };
 }
 const VOICE_TERMINAL_STATUSES = new Set(['ended', 'ended_by_friend', 'closed', 'closed_external', 'cancelled', 'declined', 'failed']);
@@ -8345,6 +8499,7 @@ const ACTIONS = {
   chat_send_batch_v2: actionChatSendBatchV2,
   chat_update_v2: actionChatUpdateV2,
   chat_delete_v2: actionChatDeleteV2,
+  chat_sync: actionChatSync,
   chat_poll: actionChatPoll,
   chat_message_get: actionChatMessageGet,
   chat_clear: actionChatClear,
@@ -8736,7 +8891,7 @@ const readRu = metadata => {
     return text.trim() && finite(text) ? Number(text) : null;
   } catch { return null; }
 };
-async function executeMeasured({ session, sdk, sql, params, state, collectStats = false }) {
+async function executeMeasured({ session, sdk, sql, params, state, collectStats = false, txControl = undefined }) {
   const id = fingerprint(sql);
   let row = state.entries.get(id);
   if (!row && state.entries.size < 32) {
@@ -8764,7 +8919,7 @@ async function executeMeasured({ session, sdk, sql, params, state, collectStats 
   const started = Date.now();
   try {
     // Leave AUTO_TX, idempotency, session retries and SQL unchanged.
-    const result = await session.executeQuery(sql, params, undefined, settings);
+    const result = await session.executeQuery(sql, params, txControl, settings);
     if (collectStats && row) {
       try {
         for (const phase of result?.queryStats?.queryPhases || []) {
