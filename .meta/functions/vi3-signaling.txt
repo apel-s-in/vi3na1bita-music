@@ -3244,7 +3244,10 @@ async function chatSnapshotState(room, prefData, roomData) {
     .slice(-80)
     .map(m => publicChatMessage(m, receipt(m)));
   const latest = await kvPrefix(chatChangePrefix(room), 1, true);
-  return { items, receipts: [], retentionDays, cutoff, cursor: latest.length ? safe(latest[0].pk) : '' };
+  // The prefix itself is a valid "from the beginning of the log" cursor: a chat whose history predates
+  // the change log has no rows yet, and an empty cursor would force a full snapshot on every poll.
+  const cursor = latest.length ? safe(latest[0].pk) : chatChangePrefix(room);
+  return { items, receipts: [], retentionDays, cutoff, cursor };
 }
 async function actionChatSync(event, body) {
   const { playerId, room, related: rows } = await requireFriendContext(event, body, { poll: true });

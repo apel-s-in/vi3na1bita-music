@@ -4164,7 +4164,10 @@ async function chatSnapshotState(room, prefData, roomData) {
     .slice(-80)
     .map(m => publicChatMessage(m, receipt(m)));
   const latest = await kvPrefix(chatChangePrefix(room), 1, true);
-  return { items, receipts: [], retentionDays, cutoff, cursor: latest.length ? safe(latest[0].pk) : '' };
+  // The prefix itself is a valid "from the beginning of the log" cursor: a chat whose history predates
+  // the change log has no rows yet, and an empty cursor would force a full snapshot on every poll.
+  const cursor = latest.length ? safe(latest[0].pk) : chatChangePrefix(room);
+  return { items, receipts: [], retentionDays, cutoff, cursor };
 }
 async function actionChatSync(event, body) {
   const { playerId, room, related: rows } = await requireFriendContext(event, body, { poll: true });
@@ -21042,7 +21045,7 @@ import { requestSocialAction, getSocialServerBackoffState, getSocialSession, inv
 const W = window;
 const D = document;
 const BASE_FRIENDS = 'https://vi3na1bita.website.yandexcloud.net/Friends';
-const FRIENDS_BUILD = '9.6.50';
+const FRIENDS_BUILD = '9.6.51';
 const FRIENDS_CORE_URL = `${BASE_FRIENDS}/friends-core.js?v=${FRIENDS_BUILD}-rev1`;
 const FRIENDS_UI_URL = `${BASE_FRIENDS}/friends-ui.js?v=${FRIENDS_BUILD}-rev1`;
 let _socialSessionRetryAt = 0;
@@ -28900,11 +28903,12 @@ export const recordSuppressedCloudAttempt = ({ action = '', reason = 'client_gua
   });
 
 function rpcMode(action,body){
-  if(!['game_draft','signal_send','chat_poll','push_poll','game_invite_list_v2'].includes(action))return '';
+  if(!['game_draft','signal_send','chat_poll','chat_sync','push_poll','game_invite_list_v2'].includes(action))return '';
   try{
     const data=JSON.parse(body);
     if(action==='game_draft')return data.write?'draft_write':data.recoveryInfo?'recovery':'draft_read';
     if(action==='signal_send')return ['offer','answer','ice'].includes(data.type)?data.type:'';
+    if(action==='chat_sync')return data.snapshot?'full':(data.cursor?'revision':'initial');
     return data.forceFull?'full':(data.knownRev||data.knownMsgRev||data.revision)?'revision':'initial';
   }catch{return '';}
 }
@@ -32154,7 +32158,7 @@ export default { openTrackStatisticsModal };
 //=================================================
 // FILE: /service-worker.js
 importScripts('./scripts/core/static-media-catalog.js', './scripts/core/static-media.js');
-const SW_VERSION = '9.6.50';
+const SW_VERSION = '9.6.51';
 const SW_CACHE_REVISION = 'diagnostics-v4-p2p-recovery-2-private-invites-1-foreground-push-3';
 const CORE_CACHE = `vitrina-core-v${SW_VERSION}-${SW_CACHE_REVISION}-wallet-1-console-2-cost2`, RUNTIME_CACHE = `vitrina-runtime-v${SW_VERSION}-${SW_CACHE_REVISION}`, MEDIA_CACHE = `vitrina-media-v${SW_VERSION}-${SW_CACHE_REVISION}`, OFFLINE_CACHE = `vitrina-offline-v${SW_VERSION}-${SW_CACHE_REVISION}`, META_CACHE = `vitrina-meta-v${SW_VERSION}-${SW_CACHE_REVISION}`;
 
