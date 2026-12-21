@@ -61,7 +61,7 @@ export const renderLoyaltyCard = ({
       state.vacation.remainingMs <= 0
     );
   const accountTimezone = window.TimezonePolicy?.getCached?.()?.zone || '';
-  const changeTime = formatLoyaltyTime(state.cycleStartedAt || state.dayChangeAt, accountTimezone);
+  const changeTime = formatLoyaltyTime(state.dayChangeAt || state.cycleStartedAt, accountTimezone);
   const changeTimeLabel = accountTimezone ? `${changeTime} · ${accountTimezone}` : changeTime;
   const activityText = state.vacation.active
     ? 'Преданность на паузе'

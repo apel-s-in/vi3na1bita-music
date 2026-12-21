@@ -3766,20 +3766,25 @@ function loyaltyWindowIndex(cycleStartedAt, at = now()) {
   if (!startedAt || at < startedAt) return 0;
   return Math.max(0, Math.floor((at - startedAt) / LOYALTY_WINDOW_MS));
 }
+function loyaltyWindowAnchor(state) {
+  // Сутки «Преданности» отсчитываются от последнего начисления дня, а не от старта цикла:
+  // так один и тот же календарный день нельзя засчитать дважды (день N и день N+1).
+  return state.lastAdvancedAt > 0 ? state.lastAdvancedAt : state.cycleStartedAt;
+}
 function loyaltyWindowSnapshot(stateRaw, at = now()) {
   const state = normalizeLoyaltyState(stateRaw, stateRaw?.playerId);
-  const startedAt = state.cycleStartedAt;
+  const anchorAt = loyaltyWindowAnchor(state);
   const currentDays = state.currentDays;
-  if (!startedAt || currentDays <= 0) {
+  if (!anchorAt || currentDays <= 0) {
     return { currentWindowIndex: 0, qualifiedWindowIndex: -1, activityAccounted: false, expired: false, dayChangeAt: 0, nextBoundaryAt: 0, deadlineAt: 0 };
   }
   const effectiveAt = state.vacation.active ? Math.min(at, state.vacation.startedAt || at) : at;
-  const currentWindowIndex = loyaltyWindowIndex(startedAt, effectiveAt);
-  const qualifiedWindowIndex = currentDays - 1;
+  const currentWindowIndex = loyaltyWindowIndex(anchorAt, effectiveAt);
+  const qualifiedWindowIndex = 0;
   const activityAccounted = currentWindowIndex <= qualifiedWindowIndex;
-  const nextBoundaryAt = startedAt + (currentWindowIndex + 1) * LOYALTY_WINDOW_MS;
-  const deadlineAt = startedAt + (currentDays + 1) * LOYALTY_WINDOW_MS;
-  return { currentWindowIndex, qualifiedWindowIndex, activityAccounted, expired: currentWindowIndex > currentDays, dayChangeAt: startedAt, nextBoundaryAt, deadlineAt };
+  const nextBoundaryAt = anchorAt + LOYALTY_WINDOW_MS;
+  const deadlineAt = anchorAt + 2 * LOYALTY_WINDOW_MS;
+  return { currentWindowIndex, qualifiedWindowIndex, activityAccounted, expired: currentWindowIndex > 1, dayChangeAt: nextBoundaryAt, nextBoundaryAt, deadlineAt };
 }
 function loyaltyDailyAmount(day) {
   const value = Math.max(0, Math.floor(num(day)));
@@ -3929,7 +3934,8 @@ function publicLoyaltyState(raw = {}) {
   const at = now();
   const nextMilestone = nextLoyaltyMilestone(state.currentDays);
   const windowState = loyaltyWindowSnapshot(state, at);
-  const nextMilestoneAt = nextMilestone && state.cycleStartedAt ? state.cycleStartedAt + (nextMilestone.day - 1) * LOYALTY_WINDOW_MS : 0;
+  const loyaltyAnchorAt = loyaltyWindowAnchor(state);
+  const nextMilestoneAt = nextMilestone && loyaltyAnchorAt ? loyaltyAnchorAt + Math.max(1, nextMilestone.day - state.currentDays) * LOYALTY_WINDOW_MS : 0;
   const currentDayRewardAmount = loyaltyDailyAmount(state.currentDays) + Math.max(0, Math.floor(num(LOYALTY_MILESTONES[state.currentDays])));
   const vacationUsedMs = loyaltyVacationUsedMs(state.vacation, at);
   const vacationRemainingMs = Math.max(0, LOYALTY_VACATION_ALLOWANCE_MS - vacationUsedMs);
@@ -4054,7 +4060,7 @@ async function applyLoyaltyActivity(playerId, { activityId, kind, deviceId = '' 
     } else if (windowState.activityAccounted) {
       const settled = await settleLoyaltyPendingRewards(playerId);
       return { duplicate: false, accounted: true, paused: false, advanced: false, reset: false, loyalty: publicLoyaltyState(settled.state), loyaltyRewards: settled.grants, wallet: settled.wallet };
-    } else if (windowState.currentWindowIndex === currentDays) {
+    } else if (windowState.currentWindowIndex === 1) {
       currentDays++;
       lastAdvancedAt = at;
       advanced = true;
@@ -4065,7 +4071,7 @@ async function applyLoyaltyActivity(playerId, { activityId, kind, deviceId = '' 
       trustFlags.push({ code: 'loyalty_device_churn', severity: 'low', firstSeenAt: at, lastSeenAt: at, count: 1 });
     }
     const pendingRewards = advanced ? [...state.pendingRewards, ...loyaltyRewardsForDay(playerId, cycleId, currentDays, at)] : state.pendingRewards;
-    const fixedDeadlineAt = cycleStartedAt + (currentDays + 1) * LOYALTY_WINDOW_MS;
+    const fixedDeadlineAt = lastAdvancedAt + 2 * LOYALTY_WINDOW_MS;
     const next = normalizeLoyaltyState(
       {
         ...state,

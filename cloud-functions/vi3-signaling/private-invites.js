@@ -29,7 +29,12 @@ module.exports = function privateInvites(d) {
     const active=payload(await kvGet(`activeGame:${p}`));if(active.roomId){const room=await kvGet(`room:${active.roomId}`);if(room&&payload(room).status!=='closed')throw new Error('private_invite_player_busy');}
     const previousSlot=await kvGet(slot(p));
     if(previousSlot){const previous=payload(await kvGet(key(payload(previousSlot).inviteId)));
-      if(previous.from===p&&previous.to===to&&previous.gameId===body.gameId&&!terminal.has(previous.status)&&previous.expiresAt>now())return {ok:true,invite:view(previous,p),reused:true};
+      // Повторное нажатие «Пригласить» не создаёт дубль, но и не должно молчать:
+      // если первый пуш не дошёл (например, с телефона), получатель оставался без уведомления.
+      if(previous.from===p&&previous.to===to&&previous.gameId===body.gameId&&!terminal.has(previous.status)&&previous.expiresAt>now()){
+        const delivery=await notify(previous,to,`${previous.fromName} \u043f\u0440\u0438\u0433\u043b\u0430\u0448\u0430\u0435\u0442 \u0432 \u00ab\u0412\u043e\u0439\u043d\u0443 \u0421\u0435\u0440\u0434\u0435\u0446\u00bb`);
+        return {ok:true,invite:view(previous,p),reused:true,delivery};
+      }
     }
     const at=now(),expiresAt=at+ttl;await reserve(p,id,expiresAt);
     const profile=payload(await kvGet(`profile:${p}`)),toProfile=payload(await kvGet(`profile:${to}`));
