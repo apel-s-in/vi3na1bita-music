@@ -109,10 +109,47 @@ export const renderGameCenterHost = async ({ container } = {}) => {
           <div class="gc-launch-logo">💔</div>
           <b>${invite.hasPrivateInvite ? 'Открываем приватное приглашение' : invite.hasInvite ? 'Подключаемся к вызову' : invite.isSendingInvite ? 'Готовим приглашение' : 'Открываем Зал Витрины'}</b>
           <span>Соединение будет настроено автоматически...</span>
+          <div class="gc-cover-actions" style="display:none;gap:8px;margin-top:6px;pointer-events:auto">
+            <button type="button" data-gc-cover-retry style="padding:10px 18px;border-radius:12px;border:1px solid #ffffff33;background:#ffffff11;color:#fff;font-weight:800;cursor:pointer">Повторить</button>
+            <button type="button" data-gc-cover-cancel style="padding:10px 18px;border-radius:12px;border:1px solid #ffffff33;background:#ffffff11;color:#fff;font-weight:800;cursor:pointer">Закрыть</button>
+          </div>
         </div>
         <iframe class="gc-frame" title="Game Center" src="${esc(makeRoomUrl(cfg))}" sandbox="allow-scripts allow-forms allow-popups" allow="fullscreen" allowfullscreen referrerpolicy="no-referrer"></iframe>
       `;
     const iframe = frameWrap.querySelector('iframe');
+    // Страховка от зависшего экрана запуска: если игра не ответила (не загрузилась, ошибка в app.js, сеть),
+    // через 8 секунд показываем «Повторить» и «Закрыть», чтобы окно нельзя было «не закрыть, не отменить».
+    const coverNode = frameWrap.querySelector('.gc-launch-cover');
+    const coverActions = coverNode?.querySelector('.gc-cover-actions');
+    let coverTimer = 0;
+    const armCoverTimeout = () => {
+      clearTimeout(coverTimer);
+      coverTimer = setTimeout(() => {
+        if (!coverNode || !coverNode.isConnected) return;
+        if (coverActions) coverActions.style.display = 'flex';
+        const span = coverNode.querySelector('span');
+        if (span) span.textContent = 'Игра не открылась за 8 секунд. Нажмите «Повторить» или закройте окно.';
+      }, 8000);
+    };
+    armCoverTimeout();
+    coverNode?.querySelector('[data-gc-cover-retry]')?.addEventListener('click', () => {
+      if (coverActions) coverActions.style.display = 'none';
+      const span = coverNode.querySelector('span');
+      if (span) span.textContent = 'Соединение будет настроено автоматически...';
+      armCoverTimeout();
+      if (iframe) iframe.src = makeRoomUrl(cfg);
+    });
+    coverNode?.querySelector('[data-gc-cover-cancel]')?.addEventListener('click', () => {
+      clearTimeout(coverTimer);
+      bridge?.destroy?.(); bridge = null;
+      try { clearGameUrlParams(); } catch {}
+      frameWrap.hidden = true; frameWrap.innerHTML = '';
+      host?.classList.remove('is-mounted');
+      if (panel) panel.hidden = false;
+      if (btn) { btn.disabled = false; btn.textContent = esc(cfg.buttonText); }
+      W.__gameActivity = { active: false, state: 'closed', gameId: invite.gcGame || 'game_center', updatedAt: Date.now() };
+      W.dispatchEvent(new CustomEvent('game:activity', { detail: { ...W.__gameActivity } }));
+    });
     // Сразу стираем параметр из родительского URL, чтобы при обновлении страницы (F5) не отправить дубль-вызов
     if (invite.hasInvite || invite.isSendingInvite || invite.hasPrivateInvite) {
       clearGameUrlParams();declineBtn?.remove();
@@ -121,7 +158,7 @@ export const renderGameCenterHost = async ({ container } = {}) => {
     iframe?.addEventListener(
       'load',
       () => {
-        if (!invite.hasPrivateInvite) frameWrap.querySelector('.gc-launch-cover')?.remove();
+        if (!invite.hasPrivateInvite) { clearTimeout(coverTimer); frameWrap.querySelector('.gc-launch-cover')?.remove(); }
       },
       { once: true }
     );
@@ -130,7 +167,7 @@ export const renderGameCenterHost = async ({ container } = {}) => {
       iframe,
       config: cfg,
       onState: st => {
-        if (st?.state === 'game_visible') frameWrap.querySelector('.gc-launch-cover')?.remove();
+        if (st?.state === 'game_visible') { clearTimeout(coverTimer); frameWrap.querySelector('.gc-launch-cover')?.remove(); }
         if (st?.state === 'closed_by_game') {
           clearGameUrlParams();
           declineBtn?.remove();

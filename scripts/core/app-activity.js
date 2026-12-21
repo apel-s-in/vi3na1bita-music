@@ -77,6 +77,8 @@ export const initAppActivity = () => {
   }, { once: true });
 
   publish('init');
+  // Флаг «на переднем плане» для сервера: пока приложение открыто, пуш по чату и приглашениям не дублируется.
+  import('./foreground-presence.js').then(m => m.initForegroundPresence?.()).catch(() => {});
 };
 
 window.AppActivity = {
